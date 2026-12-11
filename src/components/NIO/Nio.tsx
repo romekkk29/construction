@@ -39,6 +39,8 @@ export default function NioComponent() {
 
     const [seletecItemDefect, setSelecItemDefect] = useState<any>(false);
     const [receptionsView, setReceptionsView] = useState<{ item: any; rows: any[] } | null>(null);
+    const [missingModal, setMissingModal] = useState<{ item: any; qty: string } | null>(null);
+    const [sendingMissing, setSendingMissing] = useState(false);
 
     const [users, setUsers] = useState<User[]>([]);
     const [loading,setLoading]= useState<Boolean>(false);
@@ -162,9 +164,14 @@ export default function NioComponent() {
           alert(err.message || 'Error');
       }
     }
-    const handleReportMissing=async(item)=>{
+    const handleOpenMissing=(item)=>{
       if(!canReceive()) return
-      const ql = parseFloat(item.quantity_less)
+      setMissingModal({ item, qty: '' })
+    }
+    const handleReportMissing=async()=>{
+      if(!missingModal) return
+      const { item } = missingModal
+      const ql = parseFloat(missingModal.qty)
       if(!ql || ql<=0){
         alert("Indique la cantidad faltante")
         return
@@ -173,12 +180,16 @@ export default function NioComponent() {
         alert(`Indique una cantidad menor o igual a lo pendiente (${pendingQuantity(item)})`)
         return
       }
-      if(!confirm("Se enviará un email de aviso de faltante a todos los usuarios. ¿Continuar?")) return
+      setSendingMissing(true)
       try {
-          await apiClient.nios.createReception({ niosReception:item, user:user.id, id:item.nios_drivers_id });
-          alert("Faltante informado")
+          await apiClient.nios.createReception({ niosReception:{ ...item, quantity_less: ql }, user:user.id, id:item.nios_drivers_id });
+          setNiosSupplier(prev => prev.map(it => it.id === item.id ? { ...it, quantity_less: ql } : it));
+          setMissingModal(null)
+          alert("Faltante informado por email")
       } catch (err: any) {
           alert(err.message || 'Error');
+      } finally {
+          setSendingMissing(false)
       }
     }
     const handleShowReceptions=async(item)=>{
@@ -1249,24 +1260,13 @@ export default function NioComponent() {
                                           Registrar
                                         </button>
                                       </div>
-                                      <div className="flex gap-1">
-                                        <input
+                                      <button
                                           disabled={item.status!==4}
-                                          type="number"
-                                          min="0"
-                                          placeholder="Faltante"
-                                          className="w-full text-xs p-2 rounded-lg border-slate-200 bg-slate-50 focus:bg-white focus:ring-1 focus:ring-amber-400 outline-none transition-all"
-                                          value={item.quantity_less || ''}
-                                          onChange={(e) => handleItemChange(item.id, 'quantity_less', e.target.value)}
-                                        />
-                                        <button
-                                          onClick={() => handleReportMissing(item)}
-                                          title="Envía un email de aviso a todos los usuarios"
-                                          className="px-2 py-2 rounded-lg text-white text-[10px] font-bold shadow-sm active:scale-95 bg-amber-600 hover:bg-amber-700 whitespace-nowrap"
+                                          onClick={() => handleOpenMissing(item)}
+                                          className="px-3 py-2 rounded-lg text-white text-[10px] font-bold shadow-sm active:scale-95 bg-amber-600 hover:bg-amber-700"
                                         >
-                                          Informar (email)
+                                          Informar faltante
                                         </button>
-                                      </div>
                                       <button
                                           onClick={() => handleReceptionDefect(item)}
                                           className="px-3 py-2 rounded-lg text-white text-[10px] font-bold transition-all flex items-center justify-center shadow-sm active:scale-95 bg-red-700 cursor-pointer"
@@ -1356,7 +1356,12 @@ export default function NioComponent() {
                       <div className="space-y-6">
                       <div className="p-6 bg-indigo-50 rounded-2xl border border-indigo-100 text-indigo-900">
                         <p className="font-bold flex items-center gap-2 mb-2"><CheckCircle2 className="h-5 w-5" /> Recepción en Obra</p>
-                        <p className="text-sm">El jefe de obra debe validar la recepción de los materiales. Si existe una diferencia en la cantidad, regístrela a continuación.</p>
+                        <p className="text-sm mb-3">El jefe de obra debe validar la recepción de los materiales. Si existe una diferencia en la cantidad, regístrela a continuación.</p>
+                        <ul className="text-sm space-y-1.5 list-disc pl-5">
+                          <li><b>Registrar:</b> cargue obligatoriamente cada ingreso de mercadería con la cantidad recibida (si llega en varias entregas, registre cada una). Lo registrado suma al stock de la obra.</li>
+                          <li><b>Informar faltante:</b> si llegó un pedido y falta mercadería, indique la cantidad faltante. Se envía un email de aviso a todos; el pedido sigue abierto esperando el resto.</li>
+                          <li><b>Marcar como defectuosa:</b> cuando parte de la cantidad del insumo ya no se puede recuperar sin hacer un nuevo pedido (mal estado, distinto, o faltante que no llegará).</li>
+                        </ul>
                       </div>                      
                       <button  onClick={() => handleFinihsLogic()}
                         className="w-full bg-emerald-600 text-white py-4 rounded-2xl font-black text-lg shadow-xl shadow-emerald-100 hover:bg-emerald-700 transition-all flex items-center justify-center gap-3"
@@ -1667,6 +1672,38 @@ export default function NioComponent() {
                   itemName={" La NIO "}
                   loading={loading}
                   ></NioDefectiveModal> 
+                  <Modal
+                    isOpen={!!missingModal}
+                    onClose={() => setMissingModal(null)}
+                    title={`Informar faltante - ${supplies?.find(s => s.id === missingModal?.item?.supplyId)?.detail ?? ''}`}
+                    zIndex={60}
+                  >
+                    <div className="space-y-4">
+                      <p className="text-sm text-slate-600">
+                        Pedido: {missingModal?.item?.quantity} · Recibido: {missingModal?.item?.quantity_received ?? 0} · Pendiente: {missingModal ? pendingQuantity(missingModal.item) : 0}
+                      </p>
+                      <input
+                        type="number"
+                        min="0"
+                        autoFocus
+                        placeholder="Cantidad faltante"
+                        className="w-full p-3 rounded-xl border border-slate-200 focus:ring-2 focus:ring-amber-400 outline-none"
+                        value={missingModal?.qty ?? ''}
+                        onChange={(e) => setMissingModal(prev => prev ? { ...prev, qty: e.target.value } : prev)}
+                      />
+                      <p className="text-xs text-slate-500">Se enviará un email de aviso de faltante a todos los usuarios. No modifica el stock ni cierra el pedido.</p>
+                      <div className="flex justify-end gap-2">
+                        <button onClick={() => setMissingModal(null)} className="px-4 py-2 rounded-xl border border-slate-200 text-slate-600 text-sm font-bold">Cancelar</button>
+                        <button
+                          onClick={handleReportMissing}
+                          disabled={sendingMissing}
+                          className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-sm font-bold disabled:opacity-50"
+                        >
+                          {sendingMissing ? 'Enviando...' : 'Enviar email'}
+                        </button>
+                      </div>
+                    </div>
+                  </Modal>
                   <Modal
                     isOpen={!!receptionsView}
                     onClose={() => setReceptionsView(null)}
