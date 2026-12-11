@@ -7,6 +7,9 @@ UPDATE supplies SET is_stockable = TRUE WHERE is_stockable IS NULL;
 ALTER TABLE nios_driver ADD COLUMN IF NOT EXISTS stock_received NUMERIC(12, 2) DEFAULT 0;
 UPDATE nios_driver SET stock_received = 0 WHERE stock_received IS NULL;
 
+ALTER TABLE nios_supplies ADD COLUMN IF NOT EXISTS is_return BOOLEAN DEFAULT FALSE;
+UPDATE nios_supplies SET is_return = FALSE WHERE is_return IS NULL;
+
 ALTER TABLE nios_driver ADD COLUMN IF NOT EXISTS quantity_received NUMERIC(12, 2) DEFAULT 0;
 UPDATE nios_driver SET quantity_received = 0 WHERE quantity_received IS NULL;
 

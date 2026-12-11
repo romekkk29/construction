@@ -32,6 +32,7 @@ interface PurchaseItem {
   supply: Supply; // Ahora guarda el objeto completo
   quantity: number;
   detail: string;
+  isReturn?: boolean;
 }
 
 export default function NioFormModal({
@@ -60,7 +61,8 @@ export default function NioFormModal({
       detail: "", // Por si crea uno nuevo
       unit: "",
       quantity: "",
-      isStockable: true
+      isStockable: true,
+      isReturn: false
     });
     const filteredSupplies = useMemo(() => {
       return supplies.filter(s => 
@@ -99,7 +101,8 @@ export default function NioFormModal({
             detail: currentItem.detail || "",
             accountName: account?.name || "Sin nombre",
             supply: newIdSupply,
-            quantity: Number(currentItem.quantity)
+            quantity: Number(currentItem.quantity),
+            isReturn: currentItem.isReturn
           };
           setItems([...items, newItem]);
           addSupply(newIdSupply)
@@ -131,14 +134,15 @@ export default function NioFormModal({
           detail: currentItem.detail || "",
           accountName: account?.name || "Sin nombre",
           supply: finalSupply,
-          quantity: Number(currentItem.quantity)
+          quantity: Number(currentItem.quantity),
+          isReturn: currentItem.isReturn
         };
     if(isManual){
           handleCreateSupply(finalSupply,account)    
     }else{
       setItems([...items, newItem]);
     }
-    setCurrentItem({ accountId: "", supplyId: "", manualName: "", unit: "", quantity: "",detail: "", isStockable: true });
+    setCurrentItem({ accountId: "", supplyId: "", manualName: "", unit: "", quantity: "",detail: "", isStockable: true, isReturn: false });
     setSearchTerm("");
     setShowForm(false);
   };
@@ -185,7 +189,8 @@ useEffect(() => {
           accountName: projectSelect?.accounts?.find(a => a.id === item.accountId)?.name || "Cuenta",
           supply: item.supply,
           quantity: item.quantity,
-          detail: item.detail || ""
+          detail: item.detail || "",
+          isReturn: !!item.isReturn || item.price_individual < 0
         }));
         
         setItems(mappedItems);
@@ -259,6 +264,7 @@ useEffect(() => {
                     <td className="p-3 font-semibold text-slate-700">
                       {item.supply.detail}
                       {!item.supply.id && <span className="ml-2 text-[8px] bg-blue-100 text-blue-600 px-1 rounded">NUEVO</span>}
+                      {item.isReturn && <span className="ml-2 text-[9px] font-black uppercase bg-red-100 text-red-600 px-1.5 py-0.5 rounded-full">↩ Devolución</span>}
                     </td>
                     <td className="p-3">
                       <span className="bg-emerald-100 text-emerald-700 px-2 py-1 rounded-lg font-bold">
@@ -302,6 +308,29 @@ useEffect(() => {
                   <option key={acc.id} value={acc.id}>{acc.name +" "+ acc.detail}</option>
                 ))}
               </select>
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-xs font-bold text-emerald-700 uppercase">Tipo de movimiento</label>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setCurrentItem({...currentItem, isReturn: false})}
+                  className={`p-3 rounded-xl font-bold border-2 transition-all ${!currentItem.isReturn ? 'bg-emerald-600 border-emerald-600 text-white' : 'bg-white border-emerald-100 text-slate-500'}`}
+                >
+                  Compra
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCurrentItem({...currentItem, isReturn: true})}
+                  className={`p-3 rounded-xl font-bold border-2 transition-all ${currentItem.isReturn ? 'bg-red-600 border-red-600 text-white' : 'bg-white border-red-100 text-slate-500'}`}
+                >
+                  ↩ Devolución de mercadería
+                </button>
+              </div>
+              {currentItem.isReturn && (
+                <p className="text-xs text-red-600">La mercadería sale de la obra: al registrarse resta del stock y Compras la imputa con precio negativo (crédito en la cuenta de costo).</p>
+              )}
             </div>
 
             <div className="space-y-1 relative">

@@ -548,7 +548,8 @@ app.post('/api/nios', asyncHandler(async (req: any, res: any) => {
     quantity: item.quantity,
     status: item.status || 1,
     account_id: item.accountId,
-    detail: item.detail || "Sin detalle" // Tu tabla pide detail NOT NULL
+    detail: item.detail || "Sin detalle", // Tu tabla pide detail NOT NULL
+    is_return: !!item.isReturn
   }));
 
   // 4. Insertamos todos los items en una sola consulta
@@ -570,7 +571,8 @@ app.post('/api/nios', asyncHandler(async (req: any, res: any) => {
     userId: row.user_id,
     quantity: parseFloat(row.quantity),
     accountId: row.account_id,
-    detail: row.detail
+    detail: row.detail,
+    isReturn: !!row.is_return
   }));
   // 5. Respondemos con el objeto completo creado
   res.status(201).json({
@@ -598,7 +600,8 @@ app.put('/api/nios/:id', asyncHandler(async (req: any, res: any) => {
           quantity: element.quantity,
           status:  1,
           account_id: parseInt(element.accountId),
-          detail: element.detail || "Sin detalle"}
+          detail: element.detail || "Sin detalle",
+          is_return: !!element.isReturn}
         const created = await pgQuery('nios_supplies', 'INSERT', el);
     }
   };
@@ -632,7 +635,7 @@ app.post('/api/nios_sell', asyncHandler(async (req: any, res: any) => {
     const newPrice = parseFloat(niosSupply.price_individual);
 
     // Si es la primera vez (null), newPrice < Infinity será TRUE
-    if (newPrice < currentBestPrice) {
+    if (newPrice > 0 && newPrice < currentBestPrice) {
         const updateBestPriceData = {
             id: currentSupply.id,
             best_price: newPrice,
@@ -1030,7 +1033,8 @@ app.get('/api/nios_supplier', asyncHandler(async (_: any, res: any) => {
     quantity: parseFloat(row.quantity),
     price_individual: parseFloat(row.price_individual),
     accountId: row.account_id,
-    detail: row.detail
+    detail: row.detail,
+    isReturn: !!row.is_return
   }));
   res.json(nios_supplier);
 
@@ -1520,7 +1524,8 @@ app.post('/api/nios_reception/:id/receive', asyncHandler(async (req: any, res: a
     const { rows } = await client.query(`
       SELECT nd.id, nd.reception_date, COALESCE(nd.quantity_received, 0) AS quantity_received,
              ns.id AS nios_supplies_id, nsell.id AS nios_sells_id, COALESCE(ns.quantity, 0) AS ordered,
-             n.project_id, ns.supplies_id, s.unit, COALESCE(s.is_stockable, TRUE) AS is_stockable
+             n.id AS nio_id, n.project_id, ns.supplies_id, s.unit, COALESCE(s.is_stockable, TRUE) AS is_stockable,
+             (COALESCE(ns.is_return, FALSE) OR COALESCE(nsell.price_individual, 0) < 0) AS is_return
       FROM nios_driver nd
       INNER JOIN nios_sells nsell ON nd.nios_sells_id = nsell.id
       INNER JOIN nios_supplies ns ON nsell.nios_supplies_id = ns.id
@@ -1547,7 +1552,24 @@ app.post('/api/nios_reception/:id/receive', asyncHandler(async (req: any, res: a
       RETURNING *
     `, [id, row.nios_supplies_id, authUser.id, quantity, detail]);
 
-    if (row.is_stockable) {
+    if (row.is_stockable && row.is_return) {
+      // Devolución: la mercadería sale de obra, se resta del stock (sin bajar de 0) y queda en el historial
+      const { rows: stocks } = await client.query(`
+        SELECT id, COALESCE(quantity, 0) AS quantity FROM project_stocks
+        WHERE project_id = $1 AND supply_id = $2 FOR UPDATE
+      `, [row.project_id, row.supplies_id]);
+      const stock = stocks[0];
+      if (stock) {
+        const before = parseFloat(stock.quantity);
+        const after = Math.max(Math.round((before - quantity) * 100) / 100, 0);
+        await client.query(`UPDATE project_stocks SET quantity = $1, last_updated = CURRENT_TIMESTAMP WHERE id = $2`, [after, stock.id]);
+        await client.query(`
+          INSERT INTO stock_consumptions (project_stock_id, project_id, supply_id, user_id, quantity, quantity_before, quantity_after, detail)
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+        `, [stock.id, row.project_id, row.supplies_id, authUser.id, Math.round((before - after) * 100) / 100, before, after, `Devolución de mercadería - NIO #${row.nio_id}`]);
+      }
+      await client.query(`UPDATE nios_driver SET stock_received = COALESCE(stock_received, 0) - $1 WHERE id = $2`, [quantity, id]);
+    } else if (row.is_stockable) {
       await addProjectStock(client, row.project_id, row.supplies_id, String(quantity), row.unit);
       await client.query(`UPDATE nios_driver SET stock_received = COALESCE(stock_received, 0) + $1 WHERE id = $2`, [quantity, id]);
     }
@@ -1620,6 +1642,8 @@ const syncDefectStock = (niosDefectId: number) => withTransaction(async (client)
     INNER JOIN nios n ON ns.nios_id = n.id
     INNER JOIN supplies s ON ns.supplies_id = s.id
     WHERE d.id = $1 AND COALESCE(s.is_stockable, TRUE) = TRUE
+      AND COALESCE(ns.is_return, FALSE) = FALSE
+      AND NOT EXISTS (SELECT 1 FROM nios_sells x WHERE x.nios_supplies_id = ns.id AND x.price_individual < 0)
     FOR UPDATE OF d, ns
   `, [niosDefectId]);
   const row = rows[0];

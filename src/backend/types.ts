@@ -114,6 +114,7 @@ export interface NIOSupplier {
   quantity_less?:number;
   quantity_received?: number;
   receive_qty?: string;
+  isReturn?: boolean;
   driver_id?:number;
   reception_date?: string;
 }

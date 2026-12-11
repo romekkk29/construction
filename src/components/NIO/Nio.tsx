@@ -40,6 +40,7 @@ export default function NioComponent() {
     const [seletecItemDefect, setSelecItemDefect] = useState<any>(false);
     const [receptionsView, setReceptionsView] = useState<{ item: any; rows: any[] } | null>(null);
     const [missingModal, setMissingModal] = useState<{ item: any; qty: string } | null>(null);
+    const isReturnItem = (it: any) => !!it?.isReturn || it?.price_individual < 0;
     const [sendingMissing, setSendingMissing] = useState(false);
 
     const [users, setUsers] = useState<User[]>([]);
@@ -229,14 +230,16 @@ export default function NioComponent() {
         alert("La cantidad debe ser mayor a 0")
         return
       }
+      // Devolución: siempre se imputa con precio negativo (crédito en la cuenta de costo)
+      const unitPrice = isReturnItem(item) ? -Math.abs(item.price_individual) : item.price_individual
       const payload={
         nios_supplies_id:item.id,
         user_id:user.id,
         status:1,
         oc_number:item.oc_number,
         supplier:item.supplier,
-        price_individual:item.price_individual,
-        price_total:item.quantity*item.price_individual,
+        price_individual:unitPrice,
+        price_total:item.quantity*unitPrice,
         quantity:item.quantity
       }
       const p={
@@ -572,10 +575,10 @@ export default function NioComponent() {
                             <div key={sup.id}>
                                 <p className="text-sm text-slate-600 font-medium mb-1">{det?.detail}</p>
                                 <div className="grid gap-1 text-xs">
-                                  <div className={`p-2 rounded-lg ${sup.price_individual < 0 ? 'bg-red-50 border border-red-200' : 'bg-slate-50'}`}>
+                                  <div className={`p-2 rounded-lg ${isReturnItem(sup) ? 'bg-red-50 border border-red-200' : 'bg-slate-50'}`}>
                                     <p className="text-slate-400">Cantidad</p>
-                                    <p className={`font-bold ${sup.price_individual < 0 ? 'text-red-600' : ''}`}>{sup.quantity} {det?.unit}</p>
-                                    {sup.price_individual < 0 && (
+                                    <p className={`font-bold ${isReturnItem(sup) ? 'text-red-600' : ''}`}>{sup.quantity} {det?.unit}</p>
+                                    {isReturnItem(sup) && (
                                       <span className="inline-block mt-1 text-[9px] font-black uppercase tracking-wider bg-red-100 text-red-600 px-1.5 py-0.5 rounded">↩ Devolución de Mercaderia</span>
                                     )}
                                   </div>
@@ -673,7 +676,7 @@ export default function NioComponent() {
                               <div 
                                 key={item.id || index} 
                                 className={`grid grid-cols-1 md:grid-cols-12 gap-4 p-4 rounded-2xl border items-center ${
-                                  item.price_individual < 0 ? 'bg-red-50 border-red-200' : 'bg-slate-50 border-slate-100'
+                                  isReturnItem(item) ? 'bg-red-50 border-red-200' : 'bg-slate-50 border-slate-100'
                                 }`}
                               >
                                 {/* Insumo */}
@@ -681,7 +684,7 @@ export default function NioComponent() {
                                   <p className="text-[10px] md:hidden text-slate-400 font-bold uppercase mb-1">Insumo / Servicio</p>
                                   <p className="text-sm font-bold text-slate-700">{det?.detail + " ("+det?.code+")"}</p>
                                   <p className="text-sm font-bold text-slate-500">{item?.detail}</p>
-                                  {item.price_individual < 0 && (
+                                  {isReturnItem(item) && (
                                     <span className="inline-flex items-center gap-1 mt-1 text-[9px] font-black uppercase tracking-wider bg-red-100 text-red-600 px-2 py-0.5 rounded-full">↩ Desimputación a cuenta de costo</span>
                                   )}
                                 </div>
@@ -689,7 +692,7 @@ export default function NioComponent() {
                                 {/* Cantidad */}
                                 <div className="md:col-span-2">
                                   <p className="text-[10px] md:hidden text-slate-400 font-bold uppercase mb-1">Cantidad</p>
-                                  <p className={`text-base font-black ${item.price_individual < 0 ? 'text-red-600' : 'text-slate-800'}`}>
+                                  <p className={`text-base font-black ${isReturnItem(item) ? 'text-red-600' : 'text-slate-800'}`}>
                                     {item.quantity} <span className="text-xs font-medium text-slate-500">{det?.unit}</span>
                                   </p>
                                 </div>
@@ -737,14 +740,14 @@ export default function NioComponent() {
                                   <div 
                                     key={item.id || index} 
                                     className={`grid grid-cols-1 md:grid-cols-12 gap-2 p-3 rounded-xl border items-center hover:shadow-md transition-shadow ${
-                                      item.price_individual < 0 ? 'bg-red-50 border-red-200' : 'bg-white border-slate-200'
+                                      isReturnItem(item) ? 'bg-red-50 border-red-200' : 'bg-white border-slate-200'
                                     }`}
                                   >
                                     {/* 1. Insumo */}
                                     <div className="md:col-span-2">
                                       <p className="text-xs font-bold text-slate-800 leading-tight break-words">{det?.detail}</p>
                                       <p className="text-[10px] text-slate-500 italic break-words">{item?.detail}</p>
-                                      {item.price_individual < 0 && (
+                                      {isReturnItem(item) && (
                                         <span className="inline-flex items-center gap-1 mt-1 text-[9px] font-black uppercase tracking-wider bg-red-100 text-red-600 px-1.5 py-0.5 rounded-full">↩ Devolución de Mercaderia</span>
                                       )}
                                     </div>
@@ -756,13 +759,13 @@ export default function NioComponent() {
                                           type="number"
                                           step="any"
                                           className={`w-full text-xs p-2 rounded-lg border focus:bg-white focus:ring-1 focus:ring-blue-400 outline-none transition-all text-center font-bold ${
-                                            item.price_individual < 0 ? 'border-red-300 bg-red-50 text-red-600' : 'border-slate-200 bg-slate-50'
+                                            isReturnItem(item) ? 'border-red-300 bg-red-50 text-red-600' : 'border-slate-200 bg-slate-50'
                                           }`}
                                           value={item.quantity ?? ''}
                                           onChange={(e) => handleItemChange(item.id, 'quantity', parseFloat(e.target.value))}
                                         />
                                       ) : (
-                                        <p className={`text-sm font-black ${item.price_individual < 0 ? 'text-red-600' : 'text-slate-800'}`}>
+                                        <p className={`text-sm font-black ${isReturnItem(item) ? 'text-red-600' : 'text-slate-800'}`}>
                                           {item.quantity} <span className="text-[10px] text-slate-500 font-normal">{det?.unit}</span>
                                         </p>
                                       )}
@@ -1239,7 +1242,7 @@ export default function NioComponent() {
                                     </div>: item.status > 3 ?
                                     <div className="md:col-span-2 flex flex-col gap-2">
                                       <div className="flex items-center justify-between text-[10px] font-bold text-slate-600">
-                                        <span>Recibido {item.quantity_received || 0} / {item.quantity}</span>
+                                        <span>{isReturnItem(item) ? 'Devuelto' : 'Recibido'} {item.quantity_received || 0} / {item.quantity}</span>
                                         {item.quantity_received > 0 &&
                                           <button onClick={() => handleShowReceptions(item)} className="text-blue-600 hover:underline">Ver cargas</button>}
                                       </div>
@@ -1248,7 +1251,7 @@ export default function NioComponent() {
                                           disabled={item.status!==4}
                                           type="number"
                                           min="0"
-                                          placeholder="Cant. recibida"
+                                          placeholder={isReturnItem(item) ? "Cant. devuelta" : "Cant. recibida"}
                                           className="w-full text-xs p-2 rounded-lg border-slate-200 bg-slate-50 focus:bg-white focus:ring-1 focus:ring-emerald-400 outline-none transition-all"
                                           value={item.receive_qty || ''}
                                           onChange={(e) => handleItemChange(item.id, 'receive_qty', e.target.value)}
@@ -1260,6 +1263,7 @@ export default function NioComponent() {
                                           Registrar
                                         </button>
                                       </div>
+                                      {!isReturnItem(item) && <>
                                       <button
                                           disabled={item.status!==4}
                                           onClick={() => handleOpenMissing(item)}
@@ -1273,6 +1277,7 @@ export default function NioComponent() {
                                         >
                                           Marcar como defectuosa
                                         </button>
+                                      </>}
                                     </div>:null
                                   }
 
@@ -1361,6 +1366,7 @@ export default function NioComponent() {
                           <li><b>Registrar:</b> cargue obligatoriamente cada ingreso de mercadería con la cantidad recibida (si llega en varias entregas, registre cada una). Lo registrado suma al stock de la obra.</li>
                           <li><b>Informar faltante:</b> si llegó un pedido y falta mercadería, indique la cantidad faltante. Se envía un email de aviso a todos; el pedido sigue abierto esperando el resto.</li>
                           <li><b>Marcar como defectuosa:</b> cuando parte de la cantidad del insumo ya no se puede recuperar sin hacer un nuevo pedido (mal estado, distinto, o faltante que no llegará).</li>
+                          <li><b>↩ Devolución de mercadería:</b> en los ítems marcados como devolución, registre la cantidad que sale de obra; se resta del stock.</li>
                         </ul>
                       </div>                      
                       <button  onClick={() => handleFinihsLogic()}
@@ -1454,7 +1460,8 @@ export default function NioComponent() {
       status: 1,
       detail: item.detail,
       quantity: Number(item.quantity), // Aseguramos que sea número
-      accountId: Number(item.accountId) // Viene de item.accountId
+      accountId: Number(item.accountId), // Viene de item.accountId
+      isReturn: !!item.isReturn
     }));
 
 
