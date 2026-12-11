@@ -682,6 +682,7 @@ app.post('/api/nios_driver', asyncHandler(async (req: any, res: any) => {
 app.post('/api/nios_defect', asyncHandler(async (req: any, res: any) => {
   const nios_defect: any = req.body;
   const created = await pgQuery('nios_defect', 'INSERT', nios_defect);
+  await syncDefectStock(created.id);
   let data={
     id:nios_defect.nios_supplies_id,
     is_enable: false
@@ -1529,22 +1530,49 @@ const syncReceptionStock = (niosDriverId: number) => withTransaction(async (clie
     INNER JOIN nios_supplies ns ON nsell.nios_supplies_id = ns.id
     INNER JOIN nios n ON ns.nios_id = n.id
     INNER JOIN supplies s ON ns.supplies_id = s.id
-    WHERE nd.id = $1 AND COALESCE(s.is_stockable, TRUE) = TRUE
+    WHERE nd.id = $1 AND ns.is_enable = TRUE AND COALESCE(s.is_stockable, TRUE) = TRUE
     FOR UPDATE OF nd
   `, [niosDriverId]);
   const row = rows[0];
   if (!row || parseFloat(row.delta) === 0) return;
 
-  await client.query(`
-    INSERT INTO project_stocks (project_id, supply_id, quantity, unit, last_updated)
-    VALUES ($1, $2, $3, $4, CURRENT_TIMESTAMP)
-    ON CONFLICT (project_id, supply_id) DO UPDATE
-      SET quantity = COALESCE(project_stocks.quantity, 0) + EXCLUDED.quantity,
-          last_updated = CURRENT_TIMESTAMP,
-          is_enable = TRUE
-  `, [row.project_id, row.supplies_id, row.delta, row.unit]);
+  await addProjectStock(client, row.project_id, row.supplies_id, row.delta, row.unit);
   await client.query(`UPDATE nios_driver SET stock_received = $1 WHERE id = $2`, [row.received, row.id]);
 });
+
+// NIO defectuosa: solo lo recibido en buen estado (quantity_recived) cuenta como stock de ese pedido.
+// Se ajusta por la diferencia contra lo ya sumado por recepciones/defectos previos del mismo nios_supplies.
+const syncDefectStock = (niosDefectId: number) => withTransaction(async (client) => {
+  const { rows } = await client.query(`
+    SELECT d.id, n.project_id, ns.supplies_id, s.unit,
+           COALESCE(d.quantity_recived, 0)
+             - COALESCE((SELECT SUM(nd.stock_received) FROM nios_driver nd
+                         INNER JOIN nios_sells nsell ON nd.nios_sells_id = nsell.id
+                         WHERE nsell.nios_supplies_id = ns.id), 0)
+             - COALESCE((SELECT SUM(o.stock_received) FROM nios_defect o
+                         WHERE o.nios_supplies_id = ns.id), 0) AS delta
+    FROM nios_defect d
+    INNER JOIN nios_supplies ns ON d.nios_supplies_id = ns.id
+    INNER JOIN nios n ON ns.nios_id = n.id
+    INNER JOIN supplies s ON ns.supplies_id = s.id
+    WHERE d.id = $1 AND COALESCE(s.is_stockable, TRUE) = TRUE
+    FOR UPDATE OF d, ns
+  `, [niosDefectId]);
+  const row = rows[0];
+  if (!row || parseFloat(row.delta) === 0) return;
+
+  await addProjectStock(client, row.project_id, row.supplies_id, row.delta, row.unit);
+  await client.query(`UPDATE nios_defect SET stock_received = COALESCE(stock_received, 0) + $1 WHERE id = $2`, [row.delta, row.id]);
+});
+
+const addProjectStock = (client: any, projectId: number, supplyId: number, delta: string, unit: string) => client.query(`
+  INSERT INTO project_stocks (project_id, supply_id, quantity, unit, last_updated)
+  VALUES ($1, $2, $3, $4, CURRENT_TIMESTAMP)
+  ON CONFLICT (project_id, supply_id) DO UPDATE
+    SET quantity = COALESCE(project_stocks.quantity, 0) + EXCLUDED.quantity,
+        last_updated = CURRENT_TIMESTAMP,
+        is_enable = TRUE
+`, [projectId, supplyId, delta, unit]);
 
 app.get('/api/stock', asyncHandler(async (req: any, res: any) => {
   const authUser = req.user as any;

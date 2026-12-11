@@ -154,7 +154,9 @@ CREATE TABLE IF NOT EXISTS nios_defect (
     quantity_less NUMERIC(12, 2),
     detail  TEXT,
     status INTEGER NOT NULL DEFAULT 1,
-    is_enable BOOLEAN DEFAULT TRUE
+    is_enable BOOLEAN DEFAULT TRUE,
+    -- Ajuste aplicado a project_stocks por lo recibido en buen estado
+    stock_received NUMERIC(12, 2) DEFAULT 0
 );
 -- Tabla de NIOs (Necesidad Interna de Obra)
 CREATE TABLE IF NOT EXISTS nios_sells (
@@ -371,6 +373,7 @@ CREATE INDEX IF NOT EXISTS idx_construction_book_folder ON construction_book(fol
 -- =============================================
 ALTER TABLE IF EXISTS supplies ADD COLUMN IF NOT EXISTS is_stockable BOOLEAN DEFAULT TRUE;
 ALTER TABLE IF EXISTS nios_driver ADD COLUMN IF NOT EXISTS stock_received NUMERIC(12, 2) DEFAULT 0;
+ALTER TABLE IF EXISTS nios_defect ADD COLUMN IF NOT EXISTS stock_received NUMERIC(12, 2) DEFAULT 0;
 CREATE UNIQUE INDEX IF NOT EXISTS uq_project_stocks_project_supply ON project_stocks(project_id, supply_id);
 CREATE INDEX IF NOT EXISTS idx_stock_consumptions_stock ON stock_consumptions(project_stock_id);
 CREATE INDEX IF NOT EXISTS idx_stock_consumptions_project ON stock_consumptions(project_id);

@@ -7,6 +7,9 @@ UPDATE supplies SET is_stockable = TRUE WHERE is_stockable IS NULL;
 ALTER TABLE nios_driver ADD COLUMN IF NOT EXISTS stock_received NUMERIC(12, 2) DEFAULT 0;
 UPDATE nios_driver SET stock_received = 0 WHERE stock_received IS NULL;
 
+ALTER TABLE nios_defect ADD COLUMN IF NOT EXISTS stock_received NUMERIC(12, 2) DEFAULT 0;
+UPDATE nios_defect SET stock_received = 0 WHERE stock_received IS NULL;
+
 CREATE TABLE IF NOT EXISTS project_stocks (
     id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     project_id INTEGER REFERENCES projects(id),
