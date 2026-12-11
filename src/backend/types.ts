@@ -61,6 +61,7 @@ export interface Supply {
   bestPrice?: number;
   bestSupplier?: string;
   unit: string;
+  isStockable?: boolean;
   isEnable?:boolean;
   isCreatedYet?:boolean;
 }
@@ -117,12 +118,29 @@ export interface NIOSupplier {
 
 
 export interface ProjectStock {
-  id: string;
-  projectId: ProjectId;
-  supplyId: SupplyId;
+  id: number;
+  projectId: number;
+  projectName?: string;
+  supplyId: number;
+  code?: string;
+  detail?: string;
   quantity: number;
   unit: string;
   lastUpdated: string;
+}
+
+export interface StockConsumption {
+  id: number;
+  projectStockId: number;
+  projectId: number;
+  supplyId: number;
+  userId?: number;
+  userName?: string;
+  quantity: number;
+  quantityBefore?: number;
+  quantityAfter?: number;
+  detail?: string;
+  createdAt: string;
 }
 
 export interface ProjectAdvance {

@@ -921,6 +921,7 @@ app.put('/api/nios_reception/:id', asyncHandler(async (req: any, res: any) => {
     status: 5
   };
   let result = await pgQuery('nios_driver', 'UPDATE', ql>0?dbNIO2:dbNIO);
+  await syncReceptionStock(id);
   let userR = await pgQuery('users', 'SELECT', { id: user });
   let niosR = await pgQuery('nios', 'SELECT', { id: niosReception.niosId });
   let obr = await pgQuery('projects', 'SELECT', { id: niosR.project_id });
@@ -1165,6 +1166,7 @@ app.get('/api/supplies', asyncHandler(async (_: any, res: any) => {
     unit: row.unit,
     bestPrice: row.best_price,
     bestSupplier: row.best_supplier,
+    isStockable: row.is_stockable ?? true,
     isEnable: row.is_enable
   }));
   res.json(supplies);
@@ -1178,7 +1180,8 @@ app.post('/api/supplies', asyncHandler(async (req: any, res: any) => {
   const results = dataArray.map((row: Supply) => ({
     code: row.code,
     detail: row.detail,
-    unit: row.unit
+    unit: row.unit,
+    is_stockable: row.isStockable ?? true
   }));
 
   const created = await pgQuery('supplies', 'INSERT_MANY', results);
@@ -1194,6 +1197,7 @@ app.put('/api/supplies/:id', asyncHandler(async (req: any, res: any) => {
     code: supply.code,
     detail: supply.detail,
     unit: supply.unit,
+    ...(supply.isStockable !== undefined && { is_stockable: supply.isStockable }),
     is_enable: true
   };
 
@@ -1495,6 +1499,169 @@ app.delete('/api/intangible-payments/:id', asyncHandler(async (req: any, res: an
 
   res.json({ message: 'Pago eliminado con éxito' });
 }));
+/* ---------- API STOCK ---------- */
+const STOCK_EDIT_ROLES = [1, 2, 3];
+
+const withTransaction = async <T>(fn: (client: any) => Promise<T>): Promise<T> => {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const result = await fn(client);
+    await client.query('COMMIT');
+    return result;
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
+  }
+};
+
+// Suma al stock de la obra lo recibido en una recepción NIO (cantidad - faltante).
+// Solo suma la diferencia contra lo ya registrado en nios_driver.stock_received, así reintentos no duplican.
+const syncReceptionStock = (niosDriverId: number) => withTransaction(async (client) => {
+  const { rows } = await client.query(`
+    SELECT nd.id, n.project_id, ns.supplies_id, s.unit,
+           GREATEST(COALESCE(ns.quantity, 0) - COALESCE(nd.quantity_less, 0), 0) AS received,
+           GREATEST(COALESCE(ns.quantity, 0) - COALESCE(nd.quantity_less, 0), 0) - COALESCE(nd.stock_received, 0) AS delta
+    FROM nios_driver nd
+    INNER JOIN nios_sells nsell ON nd.nios_sells_id = nsell.id
+    INNER JOIN nios_supplies ns ON nsell.nios_supplies_id = ns.id
+    INNER JOIN nios n ON ns.nios_id = n.id
+    INNER JOIN supplies s ON ns.supplies_id = s.id
+    WHERE nd.id = $1 AND COALESCE(s.is_stockable, TRUE) = TRUE
+    FOR UPDATE OF nd
+  `, [niosDriverId]);
+  const row = rows[0];
+  if (!row || parseFloat(row.delta) === 0) return;
+
+  await client.query(`
+    INSERT INTO project_stocks (project_id, supply_id, quantity, unit, last_updated)
+    VALUES ($1, $2, $3, $4, CURRENT_TIMESTAMP)
+    ON CONFLICT (project_id, supply_id) DO UPDATE
+      SET quantity = COALESCE(project_stocks.quantity, 0) + EXCLUDED.quantity,
+          last_updated = CURRENT_TIMESTAMP,
+          is_enable = TRUE
+  `, [row.project_id, row.supplies_id, row.delta, row.unit]);
+  await client.query(`UPDATE nios_driver SET stock_received = $1 WHERE id = $2`, [row.received, row.id]);
+});
+
+app.get('/api/stock', asyncHandler(async (req: any, res: any) => {
+  const authUser = req.user as any;
+  if (!authUser || authUser.role_id === 8) {
+    return res.status(403).json({ message: 'Sin permisos' });
+  }
+  const projectId = req.query.projectId ? parseInt(req.query.projectId, 10) : null;
+
+  const { rows } = await pool.query(`
+    SELECT ps.id, ps.project_id, p.name AS project_name, ps.supply_id, s.code, s.detail,
+           COALESCE(ps.unit, s.unit) AS unit, COALESCE(ps.quantity, 0) AS quantity, ps.last_updated
+    FROM project_stocks ps
+    INNER JOIN projects p ON ps.project_id = p.id
+    INNER JOIN supplies s ON ps.supply_id = s.id
+    WHERE ps.is_enable = TRUE
+      AND p.is_enable = TRUE
+      AND COALESCE(s.is_stockable, TRUE) = TRUE
+      AND ($1::integer IS NULL OR ps.project_id = $1)
+      AND (
+        $2::integer = 1
+        OR $2::integer NOT IN (2, 3)
+        OR p.project_manager_id = $3
+        OR p.general_manager_id = $3
+        OR p.id IN (SELECT project_id FROM project_users WHERE user_id = $3 AND is_enable = TRUE)
+      )
+    ORDER BY p.name, s.detail
+  `, [projectId, authUser.role_id, authUser.id]);
+
+  res.json(rows.map((row: any) => ({
+    id: row.id,
+    projectId: row.project_id,
+    projectName: row.project_name,
+    supplyId: row.supply_id,
+    code: row.code,
+    detail: row.detail,
+    unit: row.unit,
+    quantity: parseFloat(row.quantity),
+    lastUpdated: row.last_updated
+  })));
+}));
+
+app.post('/api/stock/:id/consume', asyncHandler(async (req: any, res: any) => {
+  const authUser = req.user as any;
+  if (!authUser || !STOCK_EDIT_ROLES.includes(authUser.role_id)) {
+    return res.status(403).json({ message: 'Sin permisos' });
+  }
+  const id = parseInt(req.params.id, 10);
+  const quantity = Number(req.body?.quantity);
+  const detail = typeof req.body?.detail === 'string' ? req.body.detail.trim() || null : null;
+  if (!Number.isFinite(quantity) || quantity <= 0) {
+    return res.status(400).json({ message: 'Indique una cantidad mayor a 0' });
+  }
+
+  const outcome = await withTransaction(async (client) => {
+    const { rows } = await client.query(`
+      UPDATE project_stocks
+      SET quantity = COALESCE(quantity, 0) - $1, last_updated = CURRENT_TIMESTAMP
+      WHERE id = $2 AND is_enable = TRUE AND COALESCE(quantity, 0) >= $1
+      RETURNING *, quantity + $1 AS quantity_before
+    `, [quantity, id]);
+    const stock = rows[0];
+    if (!stock) return null;
+
+    const log = await client.query(`
+      INSERT INTO stock_consumptions (project_stock_id, project_id, supply_id, user_id, quantity, quantity_before, quantity_after, detail)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+      RETURNING *
+    `, [stock.id, stock.project_id, stock.supply_id, authUser.id, quantity, stock.quantity_before, stock.quantity, detail]);
+    return { stock, log: log.rows[0] };
+  });
+
+  if (!outcome) {
+    const exists = await pool.query(`SELECT quantity FROM project_stocks WHERE id = $1 AND is_enable = TRUE`, [id]);
+    if (exists.rows.length === 0) {
+      return res.status(404).json({ message: 'Stock no encontrado' });
+    }
+    return res.status(400).json({ message: `Stock insuficiente (disponible: ${parseFloat(exists.rows[0].quantity ?? 0)})` });
+  }
+
+  res.status(201).json({
+    id: outcome.stock.id,
+    quantity: parseFloat(outcome.stock.quantity),
+    lastUpdated: outcome.stock.last_updated,
+    consumptionId: outcome.log.id
+  });
+}));
+
+app.get('/api/stock/:id/consumptions', asyncHandler(async (req: any, res: any) => {
+  const authUser = req.user as any;
+  if (!authUser || authUser.role_id === 8) {
+    return res.status(403).json({ message: 'Sin permisos' });
+  }
+  const id = parseInt(req.params.id, 10);
+
+  const { rows } = await pool.query(`
+    SELECT sc.*, TRIM(CONCAT(u.name, ' ', COALESCE(u.last_name, ''))) AS user_name
+    FROM stock_consumptions sc
+    LEFT JOIN users u ON sc.user_id = u.id
+    WHERE sc.project_stock_id = $1 AND sc.is_enable = TRUE
+    ORDER BY sc.created_at DESC
+  `, [id]);
+
+  res.json(rows.map((row: any) => ({
+    id: row.id,
+    projectStockId: row.project_stock_id,
+    projectId: row.project_id,
+    supplyId: row.supply_id,
+    userId: row.user_id,
+    userName: row.user_name,
+    quantity: parseFloat(row.quantity),
+    quantityBefore: row.quantity_before !== null ? parseFloat(row.quantity_before) : undefined,
+    quantityAfter: row.quantity_after !== null ? parseFloat(row.quantity_after) : undefined,
+    detail: row.detail,
+    createdAt: row.created_at
+  })));
+}));
+
 /* ---------- API PAGOS CLIENTES ---------- */
 app.get('/api/client-payments', asyncHandler(async (req: any, res: any) => {
   const authUser = req.user as any;

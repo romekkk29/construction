@@ -59,7 +59,8 @@ export default function NioFormModal({
       manualName: "", // Por si crea uno nuevo
       detail: "", // Por si crea uno nuevo
       unit: "",
-      quantity: ""
+      quantity: "",
+      isStockable: true
     });
     const filteredSupplies = useMemo(() => {
       return supplies.filter(s => 
@@ -82,7 +83,8 @@ export default function NioFormModal({
         ...currentItem,
         supplyId: "new",
         unit: "",
-        manualName: ""
+        manualName: "",
+        isStockable: true
       });
       setSearchTerm("CREAR NUEVO INSUMO");
       setIsOpenSelect(false);
@@ -120,6 +122,7 @@ export default function NioFormModal({
         code: Math.random().toString(36).substr(2, 9),
         detail: currentItem.manualName,
         unit: currentItem.unit,
+        isStockable: currentItem.isStockable,
         isEnable: true
       } : { ...selectedSupply! };  
     const newItem: PurchaseItem = {
@@ -135,7 +138,7 @@ export default function NioFormModal({
     }else{
       setItems([...items, newItem]);
     }
-    setCurrentItem({ accountId: "", supplyId: "", manualName: "", unit: "", quantity: "",detail: "" });
+    setCurrentItem({ accountId: "", supplyId: "", manualName: "", unit: "", quantity: "",detail: "", isStockable: true });
     setSearchTerm("");
     setShowForm(false);
   };
@@ -346,12 +349,23 @@ useEffect(() => {
 
                 {/* Campo para nombre manual si es nuevo */}
                 {currentItem.supplyId === "new" && (
-                  <input 
-                    value={currentItem.manualName}
-                    onChange={(e) => setCurrentItem({...currentItem, manualName: e.target.value})}
-                    placeholder="Escribe el nombre del nuevo insumo..." 
-                    className="w-full p-3 border-2 border-blue-200 rounded-xl bg-white animate-in slide-in-from-top-1" 
-                  />
+                  <>
+                    <input 
+                      value={currentItem.manualName}
+                      onChange={(e) => setCurrentItem({...currentItem, manualName: e.target.value})}
+                      placeholder="Escribe el nombre del nuevo insumo..." 
+                      className="w-full p-3 border-2 border-blue-200 rounded-xl bg-white animate-in slide-in-from-top-1" 
+                    />
+                    <label className="flex items-center gap-2 text-sm text-slate-700 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={currentItem.isStockable}
+                        onChange={(e) => setCurrentItem({...currentItem, isStockable: e.target.checked})}
+                        className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                      />
+                      Stockeable
+                    </label>
+                  </>
                 )}
               </div>
 

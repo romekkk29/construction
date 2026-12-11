@@ -1,4 +1,4 @@
-import { Project, Supply, User, Role, CostAccount, Driver, ConstructionBookDocument } from './backend/types.js';
+import { Project, Supply, User, Role, CostAccount, Driver, ConstructionBookDocument, ProjectStock, StockConsumption } from './backend/types.js';
 
 const API_BASE_URL = '/api';
 
@@ -417,6 +417,28 @@ export const apiClient = {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(p),
       });
+      return res.json();
+    },
+  },
+  stock: {
+    list: async (projectId?: number): Promise<ProjectStock[]> => {
+      const qs = projectId ? `?projectId=${projectId}` : '';
+      const res = await fetch(`${API_BASE_URL}/stock${qs}`);
+      if (!res.ok) throw await res.json();
+      return res.json();
+    },
+    consume: async (id: number, quantity: number, detail?: string): Promise<{ id: number; quantity: number; lastUpdated: string; consumptionId: number }> => {
+      const res = await fetch(`${API_BASE_URL}/stock/${id}/consume`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ quantity, detail }),
+      });
+      if (!res.ok) throw await res.json();
+      return res.json();
+    },
+    consumptions: async (id: number): Promise<StockConsumption[]> => {
+      const res = await fetch(`${API_BASE_URL}/stock/${id}/consumptions`);
+      if (!res.ok) throw await res.json();
       return res.json();
     },
   },
