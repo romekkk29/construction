@@ -8,6 +8,7 @@ import { apiClient } from './../../api';
 import { Trash2,RefreshCw,Plus,Pencil, ClipboardList,X, Truck,Send,BrainCircuit, CheckCircle2, Clock,Construction,ArrowRight,ArrowLeft,Package,Calendar} from "lucide-react";
 import { useAuth } from './../Login/ProtectedRoute';
 import ConfirmDeleteModal from "@/src/components/Styles/DeleteModal";
+import Modal from "../Styles/Modal";
 
 export default function NioComponent() {
     const [isProjectModalOpen,setIsProjectModalOpen] = useState(false);
@@ -37,6 +38,7 @@ export default function NioComponent() {
     const [isDefectNio, setIsDefectNio] = useState<Boolean>(false);
 
     const [seletecItemDefect, setSelecItemDefect] = useState<any>(false);
+    const [receptionsView, setReceptionsView] = useState<{ item: any; rows: any[] } | null>(null);
 
     const [users, setUsers] = useState<User[]>([]);
     const [loading,setLoading]= useState<Boolean>(false);
@@ -124,45 +126,68 @@ export default function NioComponent() {
     const handleRefres=()=>{
           setRefreshCount(prev => prev + 1);
     }    
-    const handleReceptionSave=async(item)=>{
+    const pendingQuantity = (item) => Math.round(((item.quantity || 0) - (item.quantity_received || 0)) * 100) / 100;
+    const canReceive = () => {
         if(user.role_id!==1&&user.role_id!==2&&user.role_id!==3){
             alert("sin permisos")
-            return
+            return false
         }
-      if(item.quantity_less === null || item.quantity_less === undefined || item.quantity_less === ''){
-        alert("Cantidad faltante ?")
+        return true
+    }
+    const handleReceive=async(item)=>{
+      if(!canReceive()) return
+      const qty = parseFloat(item.receive_qty)
+      if(!qty || qty<=0){
+        alert("Indique la cantidad recibida")
         return
       }
-      if(parseFloat(item.quantity_less)>item.quantity){
-        alert("Indique una cantidad menor o igual a la solicitada")
+      if(qty>pendingQuantity(item)){
+        alert(`Indique una cantidad menor o igual a lo pendiente (${pendingQuantity(item)})`)
         return
-      }
-      const payload={
-        niosReception:item,
-        user:user.id,
-        id:item.nios_drivers_id
-      }
-      if(item.quantity_less==0){
-        setNiosSupplier(prev => prev.map(it => {
-        if (it.id === item.id) {
-          return { ...it, status: 5, reception_date:new Date().toLocaleDateString()};
-        }
-        return it;
-      }));
       }
       try {
-          const response = await apiClient.nios.createReception(payload);
-          const everySup=niosSupplier.filter(el=>el.niosId===item.niosId && el.id!==item.id && el.status!==5)
-          
-           if(everySup &&everySup.length===0 && item.quantity_less==0){
-            handleFinihsLogicT()
+          const r = await apiClient.nios.receive(item.nios_drivers_id, qty);
+          setNiosSupplier(prev => prev.map(it => it.id === item.id
+            ? { ...it, receive_qty: '', quantity_received: r.quantityReceived, ...(r.completed && { status: 5, reception_date: r.receptionDate }) }
+            : it));
+          if(r.completed){
+            const everySup=niosSupplier.filter(el=>el.niosId===item.niosId && el.id!==item.id && el.status!==5)
+            if(everySup.length===0){
+              handleFinihsLogicT()
+            }
             setRefreshCount(prev => prev + 1);
-           }
-          alert("Guardado correctamente")
-          
+          }
+          alert(r.completed ? "Recepción completa" : `Carga registrada. Pendiente: ${Math.round((r.ordered - r.quantityReceived) * 100) / 100}`)
       } catch (err: any) {
           alert(err.message || 'Error');
-      } 
+      }
+    }
+    const handleReportMissing=async(item)=>{
+      if(!canReceive()) return
+      const ql = parseFloat(item.quantity_less)
+      if(!ql || ql<=0){
+        alert("Indique la cantidad faltante")
+        return
+      }
+      if(ql>pendingQuantity(item)){
+        alert(`Indique una cantidad menor o igual a lo pendiente (${pendingQuantity(item)})`)
+        return
+      }
+      if(!confirm("Se enviará un email de aviso de faltante a todos los usuarios. ¿Continuar?")) return
+      try {
+          await apiClient.nios.createReception({ niosReception:item, user:user.id, id:item.nios_drivers_id });
+          alert("Faltante informado")
+      } catch (err: any) {
+          alert(err.message || 'Error');
+      }
+    }
+    const handleShowReceptions=async(item)=>{
+      try {
+        const rows = await apiClient.nios.receptions(item.nios_drivers_id);
+        setReceptionsView({ item, rows });
+      } catch (err: any) {
+        alert(err.message || 'Error');
+      }
     }
    const handleReceptionDefect=async(item)=>{
         setIsDefectNio(true)
@@ -1038,7 +1063,7 @@ export default function NioComponent() {
                                           }
                                 <div className="col-span-2 text-center">Acción</div>
                                 <div className="col-span-1 text-center">Asignar Chofer</div>
-                                <div className="col-span-2 text-center">Cantidad faltante (Sino coloca 0)</div>
+                                <div className="col-span-2 text-center">Recepción</div>
                               </div>
 
                               {/* Mapeo de ítems */}
@@ -1192,38 +1217,63 @@ export default function NioComponent() {
                                         </div>
                                       ) : null}
                                     </div>
-                                    {/* 9. Faltante */}
+                                    {/* 9. Recepción por cargas */}
                                     {item.reception_date?
-                                     <div className="md:col-span-1">
+                                     <div className="md:col-span-2 flex flex-col gap-1">
                                      <p className="text-[12px] leading-tight font-medium text-emerald-700 break-words bg-emerald-50 p-1.5 rounded border border-emerald-100">
                                         Completo desde  {item.reception_date?.slice(0, 10)}
-                                      </p>                 
-                                    </div>: item.status > 3 ?<>
-                                    <div className="md:col-span-1">
-                                      <input 
-                                        disabled={item.status===4?false:true}
-                                        type="number"
-                                        placeholder="Faltante"
-                                        className="w-full text-xs p-2 rounded-lg border-slate-200 bg-slate-50 focus:bg-white focus:ring-1 focus:ring-blue-400 outline-none transition-all"
-                                        value={item.quantity_less || ''}
-                                        onChange={(e) => handleItemChange(item.id, 'quantity_less', e.target.value)}
-                                      />
-
-                                    </div>  
-                                    <div className="flex flex-col gap-3 md:col-span-1">
-                                    <button 
-                                          onClick={() => handleReceptionSave(item)}
-                                          className={`px-3 py-2 rounded-lg text-white text-[10px] font-bold transition-all flex items-center justify-center shadow-sm active:scale-95 bg-emerald-700 cursor-pointer`}
+                                      </p>
+                                      {item.quantity_received > 0 &&
+                                        <button onClick={() => handleShowReceptions(item)} className="text-[10px] font-bold text-blue-600 hover:underline text-left">Ver cargas</button>}
+                                    </div>: item.status > 3 ?
+                                    <div className="md:col-span-2 flex flex-col gap-2">
+                                      <div className="flex items-center justify-between text-[10px] font-bold text-slate-600">
+                                        <span>Recibido {item.quantity_received || 0} / {item.quantity}</span>
+                                        {item.quantity_received > 0 &&
+                                          <button onClick={() => handleShowReceptions(item)} className="text-blue-600 hover:underline">Ver cargas</button>}
+                                      </div>
+                                      <div className="flex gap-1">
+                                        <input
+                                          disabled={item.status!==4}
+                                          type="number"
+                                          min="0"
+                                          placeholder="Cant. recibida"
+                                          className="w-full text-xs p-2 rounded-lg border-slate-200 bg-slate-50 focus:bg-white focus:ring-1 focus:ring-emerald-400 outline-none transition-all"
+                                          value={item.receive_qty || ''}
+                                          onChange={(e) => handleItemChange(item.id, 'receive_qty', e.target.value)}
+                                        />
+                                        <button
+                                          onClick={() => handleReceive(item)}
+                                          className="px-2 py-2 rounded-lg text-white text-[10px] font-bold shadow-sm active:scale-95 bg-emerald-700 hover:bg-emerald-800 whitespace-nowrap"
                                         >
-                                          Guardar
+                                          Registrar
                                         </button>
-                                      <button 
+                                      </div>
+                                      <div className="flex gap-1">
+                                        <input
+                                          disabled={item.status!==4}
+                                          type="number"
+                                          min="0"
+                                          placeholder="Faltante"
+                                          className="w-full text-xs p-2 rounded-lg border-slate-200 bg-slate-50 focus:bg-white focus:ring-1 focus:ring-amber-400 outline-none transition-all"
+                                          value={item.quantity_less || ''}
+                                          onChange={(e) => handleItemChange(item.id, 'quantity_less', e.target.value)}
+                                        />
+                                        <button
+                                          onClick={() => handleReportMissing(item)}
+                                          title="Envía un email de aviso a todos los usuarios"
+                                          className="px-2 py-2 rounded-lg text-white text-[10px] font-bold shadow-sm active:scale-95 bg-amber-600 hover:bg-amber-700 whitespace-nowrap"
+                                        >
+                                          Informar (email)
+                                        </button>
+                                      </div>
+                                      <button
                                           onClick={() => handleReceptionDefect(item)}
-                                          className={`px-3 py-2 rounded-lg text-white text-[10px] font-bold transition-all flex items-center justify-center shadow-sm active:scale-95 bg-red-700 cursor-pointer`}
+                                          className="px-3 py-2 rounded-lg text-white text-[10px] font-bold transition-all flex items-center justify-center shadow-sm active:scale-95 bg-red-700 cursor-pointer"
                                         >
                                           Marcar como defectuosa
-                                        </button> </div>
-                                        </>:null
+                                        </button>
+                                    </div>:null
                                   }
 
 
@@ -1496,6 +1546,7 @@ export default function NioComponent() {
                 driver_date: hasDriver.driver_date,
                 status_transit: hasDriver.status_transit,
                 quantity_less: hasDriver.quantity_less,
+                quantity_received: hasDriver.quantity_received,
                 driverId: hasDriver.driver_id,
                 reception_date: hasDriver.reception_date,
               };
@@ -1616,6 +1667,39 @@ export default function NioComponent() {
                   itemName={" La NIO "}
                   loading={loading}
                   ></NioDefectiveModal> 
+                  <Modal
+                    isOpen={!!receptionsView}
+                    onClose={() => setReceptionsView(null)}
+                    title={`Cargas recibidas - ${supplies?.find(s => s.id === receptionsView?.item?.supplyId)?.detail ?? ''}`}
+                    zIndex={60}
+                  >
+                    <div className="space-y-3">
+                      <p className="text-sm text-slate-600">
+                        Recibido {receptionsView?.item?.quantity_received ?? 0} de {receptionsView?.item?.quantity}
+                      </p>
+                      <table className="w-full text-sm">
+                        <thead>
+                          <tr className="text-left text-[11px] uppercase text-slate-500 border-b">
+                            <th className="py-2">Fecha</th>
+                            <th className="py-2">Usuario</th>
+                            <th className="py-2 text-right">Cantidad</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {receptionsView?.rows.map(r => (
+                            <tr key={r.id} className="border-b border-slate-100">
+                              <td className="py-2">{new Date(r.receivedAt).toLocaleString()}</td>
+                              <td className="py-2">{r.userName || '-'}</td>
+                              <td className="py-2 text-right font-bold">{r.quantity}</td>
+                            </tr>
+                          ))}
+                          {receptionsView?.rows.length === 0 && (
+                            <tr><td colSpan={3} className="py-4 text-center text-slate-400">Sin cargas registradas</td></tr>
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  </Modal>
                       <NioFormModal
                       users={users}
                       isOpen={isProjectModalOpen}

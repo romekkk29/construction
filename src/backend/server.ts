@@ -900,40 +900,24 @@ app.put('/api/nios_finish_logic/:id', asyncHandler(async (req: any, res: any) =>
 app.put('/api/nios_reception/:id', asyncHandler(async (req: any, res: any) => {
   const id = parseInt(req.params.id, 10);
   const { niosReception,user } = req.body;
-  let ql=parseFloat(niosReception.quantity_less)
-  const dbNIO = {
-    id,
-    quantity_less: ql,
-    reception_user_id:user,
-    status:5,
-    reception_date: new Date().toISOString()
-  };
+  // Informar faltante: no cambia el estado ni el stock, solo registra y avisa por email.
+  let ql=parseFloat(niosReception?.quantity_less)
+  if (!Number.isFinite(ql) || ql <= 0) {
+    return res.status(400).json({ message: 'Indique una cantidad faltante mayor a 0' });
+  }
   const dbNIO2 = {
     id,
     quantity_less: ql,
     reception_user_id:user,
   };
-  const niosSupplyUpdate = {
-    id:niosReception.nios_supplies_id,
-    status: 5
-  };
-  const niosSellUpdate = {
-    id: niosReception.nios_sell_id ?? niosReception.id,
-    status: 5
-  };
-  let result = await pgQuery('nios_driver', 'UPDATE', ql>0?dbNIO2:dbNIO);
-  await syncReceptionStock(id);
+  let result = await pgQuery('nios_driver', 'UPDATE', dbNIO2);
   let userR = await pgQuery('users', 'SELECT', { id: user });
   let niosR = await pgQuery('nios', 'SELECT', { id: niosReception.niosId });
   let obr = await pgQuery('projects', 'SELECT', { id: niosR.project_id });
   let chof = await pgQuery('drivers', 'SELECT', { id: niosReception.driverId });
   let suu = await pgQuery('supplies', 'SELECT', { id: niosReception.supplyId });
 
-  if(ql==0){
-      const updateNioSupply = await pgQuery('nios_supplies', 'UPDATE', niosSupplyUpdate);
-      const updateNioSell = await pgQuery('nios_sells', 'UPDATE', niosSellUpdate);
-  }
-  if (ql !== 0) {
+  {
     const allUsers = await pgQuery('users', 'SELECT');
     const allEmails = (allUsers as any[]).filter((u: any) => u.role_id !== 8).map((u: any) => u.email).filter(Boolean).join(',');
     const mailOptions = {
@@ -1075,6 +1059,7 @@ const rows = await pgQuery('nios_driver', 'SELECT_NIOS_FOURTH');
     driver_date: row.creation_date,
     status_transit: row.status,
     quantity_less: parseFloat(row.quantity_less),
+    quantity_received: parseFloat(row.quantity_received || 0),
     driver_id: row.driver_id,
     reception_date: row.reception_date,
     reception_user_id: row.reception_user_id
@@ -1518,27 +1503,106 @@ const withTransaction = async <T>(fn: (client: any) => Promise<T>): Promise<T> =
   }
 };
 
-// Suma al stock de la obra lo recibido en una recepción NIO (cantidad - faltante).
-// Solo suma la diferencia contra lo ya registrado en nios_driver.stock_received, así reintentos no duplican.
-const syncReceptionStock = (niosDriverId: number) => withTransaction(async (client) => {
-  const { rows } = await client.query(`
-    SELECT nd.id, n.project_id, ns.supplies_id, s.unit,
-           GREATEST(COALESCE(ns.quantity, 0) - COALESCE(nd.quantity_less, 0), 0) AS received,
-           GREATEST(COALESCE(ns.quantity, 0) - COALESCE(nd.quantity_less, 0), 0) - COALESCE(nd.stock_received, 0) AS delta
-    FROM nios_driver nd
-    INNER JOIN nios_sells nsell ON nd.nios_sells_id = nsell.id
-    INNER JOIN nios_supplies ns ON nsell.nios_supplies_id = ns.id
-    INNER JOIN nios n ON ns.nios_id = n.id
-    INNER JOIN supplies s ON ns.supplies_id = s.id
-    WHERE nd.id = $1 AND ns.is_enable = TRUE AND COALESCE(s.is_stockable, TRUE) = TRUE
-    FOR UPDATE OF nd
-  `, [niosDriverId]);
-  const row = rows[0];
-  if (!row || parseFloat(row.delta) === 0) return;
+// Recepción parcial (carga): registra la entrega, suma al stock y completa el ítem al llegar a lo pedido.
+app.post('/api/nios_reception/:id/receive', asyncHandler(async (req: any, res: any) => {
+  const authUser = req.user as any;
+  if (!authUser || !STOCK_EDIT_ROLES.includes(authUser.role_id)) {
+    return res.status(403).json({ message: 'Sin permisos' });
+  }
+  const id = parseInt(req.params.id, 10);
+  const quantity = Math.round(Number(req.body?.quantity) * 100) / 100;
+  const detail = typeof req.body?.detail === 'string' ? req.body.detail.trim() || null : null;
+  if (!Number.isFinite(quantity) || quantity <= 0) {
+    return res.status(400).json({ message: 'Indique una cantidad recibida mayor a 0' });
+  }
 
-  await addProjectStock(client, row.project_id, row.supplies_id, row.delta, row.unit);
-  await client.query(`UPDATE nios_driver SET stock_received = $1 WHERE id = $2`, [row.received, row.id]);
-});
+  const outcome = await withTransaction(async (client) => {
+    const { rows } = await client.query(`
+      SELECT nd.id, nd.reception_date, COALESCE(nd.quantity_received, 0) AS quantity_received,
+             ns.id AS nios_supplies_id, nsell.id AS nios_sells_id, COALESCE(ns.quantity, 0) AS ordered,
+             n.project_id, ns.supplies_id, s.unit, COALESCE(s.is_stockable, TRUE) AS is_stockable
+      FROM nios_driver nd
+      INNER JOIN nios_sells nsell ON nd.nios_sells_id = nsell.id
+      INNER JOIN nios_supplies ns ON nsell.nios_supplies_id = ns.id
+      INNER JOIN nios n ON ns.nios_id = n.id
+      INNER JOIN supplies s ON ns.supplies_id = s.id
+      WHERE nd.id = $1 AND nd.is_enable = TRUE AND ns.is_enable = TRUE
+      FOR UPDATE OF nd
+    `, [id]);
+    const row = rows[0];
+    if (!row) return { status: 404, message: 'Recepción no encontrada' };
+    if (row.reception_date) return { status: 400, message: 'La recepción ya está completa' };
+
+    const ordered = parseFloat(row.ordered);
+    const received = parseFloat(row.quantity_received);
+    const total = Math.round((received + quantity) * 100) / 100;
+    if (total > ordered) {
+      return { status: 400, message: `La cantidad supera lo pendiente (${Math.round((ordered - received) * 100) / 100})` };
+    }
+    const completed = total >= ordered;
+
+    const { rows: inserted } = await client.query(`
+      INSERT INTO nios_receptions (nios_driver_id, nios_supplies_id, user_id, quantity, detail)
+      VALUES ($1, $2, $3, $4, $5)
+      RETURNING *
+    `, [id, row.nios_supplies_id, authUser.id, quantity, detail]);
+
+    if (row.is_stockable) {
+      await addProjectStock(client, row.project_id, row.supplies_id, String(quantity), row.unit);
+      await client.query(`UPDATE nios_driver SET stock_received = COALESCE(stock_received, 0) + $1 WHERE id = $2`, [quantity, id]);
+    }
+    const { rows: updated } = await client.query(`
+      UPDATE nios_driver
+      SET quantity_received = $1, reception_user_id = $2
+          ${completed ? ', status = 5, reception_date = CURRENT_TIMESTAMP' : ''}
+      WHERE id = $3
+      RETURNING quantity_received, reception_date
+    `, [total, authUser.id, id]);
+    if (completed) {
+      await client.query(`UPDATE nios_supplies SET status = 5 WHERE id = $1`, [row.nios_supplies_id]);
+      await client.query(`UPDATE nios_sells SET status = 5 WHERE id = $1`, [row.nios_sells_id]);
+    }
+    return {
+      status: 201,
+      body: {
+        receptionId: inserted[0].id,
+        quantityReceived: parseFloat(updated[0].quantity_received),
+        ordered,
+        completed,
+        receptionDate: updated[0].reception_date
+      }
+    };
+  });
+
+  if (outcome.status !== 201) {
+    return res.status(outcome.status).json({ message: outcome.message });
+  }
+  res.status(201).json(outcome.body);
+}));
+
+app.get('/api/nios_reception/:id/receptions', asyncHandler(async (req: any, res: any) => {
+  const authUser = req.user as any;
+  if (!authUser || authUser.role_id === 8) {
+    return res.status(403).json({ message: 'Sin permisos' });
+  }
+  const id = parseInt(req.params.id, 10);
+  const { rows } = await pool.query(`
+    SELECT r.id, r.quantity, r.detail, r.received_at, r.user_id,
+           TRIM(CONCAT(u.name, ' ', COALESCE(u.last_name, ''))) AS user_name
+    FROM nios_receptions r
+    LEFT JOIN users u ON r.user_id = u.id
+    WHERE r.nios_driver_id = $1 AND r.is_enable = TRUE
+    ORDER BY r.received_at
+  `, [id]);
+  res.json(rows.map((row: any) => ({
+    id: row.id,
+    quantity: parseFloat(row.quantity),
+    detail: row.detail,
+    receivedAt: row.received_at,
+    userId: row.user_id,
+    userName: row.user_name
+  })));
+}));
 
 // NIO defectuosa: solo lo recibido en buen estado (quantity_recived) cuenta como stock de ese pedido.
 // Se ajusta por la diferencia contra lo ya sumado por recepciones/defectos previos del mismo nios_supplies.

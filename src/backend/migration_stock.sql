@@ -7,6 +7,21 @@ UPDATE supplies SET is_stockable = TRUE WHERE is_stockable IS NULL;
 ALTER TABLE nios_driver ADD COLUMN IF NOT EXISTS stock_received NUMERIC(12, 2) DEFAULT 0;
 UPDATE nios_driver SET stock_received = 0 WHERE stock_received IS NULL;
 
+ALTER TABLE nios_driver ADD COLUMN IF NOT EXISTS quantity_received NUMERIC(12, 2) DEFAULT 0;
+UPDATE nios_driver SET quantity_received = 0 WHERE quantity_received IS NULL;
+
+CREATE TABLE IF NOT EXISTS nios_receptions (
+    id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    nios_driver_id INTEGER NOT NULL REFERENCES nios_driver(id),
+    nios_supplies_id INTEGER REFERENCES nios_supplies(id),
+    user_id INTEGER REFERENCES users(id),
+    quantity NUMERIC(12, 2) NOT NULL,
+    detail TEXT,
+    received_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    is_enable BOOLEAN DEFAULT TRUE
+);
+CREATE INDEX IF NOT EXISTS idx_nios_receptions_driver ON nios_receptions(nios_driver_id);
+
 ALTER TABLE nios_defect ADD COLUMN IF NOT EXISTS stock_received NUMERIC(12, 2) DEFAULT 0;
 UPDATE nios_defect SET stock_received = 0 WHERE stock_received IS NULL;
 

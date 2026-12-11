@@ -370,6 +370,21 @@ export const apiClient = {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(p),
       });
+      if (!res.ok) throw await res.json();
+      return res.json();
+    },
+    receive: async (niosDriverId: number, quantity: number, detail?: string): Promise<{ receptionId: number; quantityReceived: number; ordered: number; completed: boolean; receptionDate: string | null }> => {
+      const res = await fetch(`${API_BASE_URL}/nios_reception/${niosDriverId}/receive`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ quantity, detail }),
+      });
+      if (!res.ok) throw await res.json();
+      return res.json();
+    },
+    receptions: async (niosDriverId: number): Promise<{ id: number; quantity: number; detail?: string; receivedAt: string; userId?: number; userName?: string }[]> => {
+      const res = await fetch(`${API_BASE_URL}/nios_reception/${niosDriverId}/receptions`);
+      if (!res.ok) throw await res.json();
       return res.json();
     },
     list_nios_defect_cost: async (p:any): Promise<any> => {
