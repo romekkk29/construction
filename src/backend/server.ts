@@ -1546,28 +1546,35 @@ app.post('/api/nios_reception/:id/receive', asyncHandler(async (req: any, res: a
     }
     const completed = total >= ordered;
 
+    // Devolución: la mercadería tiene que estar en el stock de esta obra para poder salir
+    let returnStock: any = null;
+    if (row.is_stockable && row.is_return) {
+      const { rows: stocks } = await client.query(`
+        SELECT id, COALESCE(quantity, 0) AS quantity FROM project_stocks
+        WHERE project_id = $1 AND supply_id = $2 AND is_enable = TRUE FOR UPDATE
+      `, [row.project_id, row.supplies_id]);
+      const available = stocks[0] ? parseFloat(stocks[0].quantity) : 0;
+      if (available < quantity) {
+        return { status: 400, message: `Stock insuficiente en esta obra para devolver (disponible: ${available})` };
+      }
+      returnStock = stocks[0];
+    }
+
     const { rows: inserted } = await client.query(`
       INSERT INTO nios_receptions (nios_driver_id, nios_supplies_id, user_id, quantity, detail)
       VALUES ($1, $2, $3, $4, $5)
       RETURNING *
     `, [id, row.nios_supplies_id, authUser.id, quantity, detail]);
 
-    if (row.is_stockable && row.is_return) {
-      // Devolución: la mercadería sale de obra, se resta del stock (sin bajar de 0) y queda en el historial
-      const { rows: stocks } = await client.query(`
-        SELECT id, COALESCE(quantity, 0) AS quantity FROM project_stocks
-        WHERE project_id = $1 AND supply_id = $2 FOR UPDATE
-      `, [row.project_id, row.supplies_id]);
-      const stock = stocks[0];
-      if (stock) {
-        const before = parseFloat(stock.quantity);
-        const after = Math.max(Math.round((before - quantity) * 100) / 100, 0);
-        await client.query(`UPDATE project_stocks SET quantity = $1, last_updated = CURRENT_TIMESTAMP WHERE id = $2`, [after, stock.id]);
-        await client.query(`
-          INSERT INTO stock_consumptions (project_stock_id, project_id, supply_id, user_id, quantity, quantity_before, quantity_after, detail)
-          VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-        `, [stock.id, row.project_id, row.supplies_id, authUser.id, Math.round((before - after) * 100) / 100, before, after, `Devolución de mercadería - NIO #${row.nio_id}`]);
-      }
+    if (returnStock) {
+      // Devolución: la mercadería sale de obra, se resta del stock y queda en el historial
+      const before = parseFloat(returnStock.quantity);
+      const after = Math.round((before - quantity) * 100) / 100;
+      await client.query(`UPDATE project_stocks SET quantity = $1, last_updated = CURRENT_TIMESTAMP WHERE id = $2`, [after, returnStock.id]);
+      await client.query(`
+        INSERT INTO stock_consumptions (project_stock_id, project_id, supply_id, user_id, quantity, quantity_before, quantity_after, detail)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+      `, [returnStock.id, row.project_id, row.supplies_id, authUser.id, quantity, before, after, `Devolución de mercadería - NIO #${row.nio_id}`]);
       await client.query(`UPDATE nios_driver SET stock_received = COALESCE(stock_received, 0) - $1 WHERE id = $2`, [quantity, id]);
     } else if (row.is_stockable) {
       await addProjectStock(client, row.project_id, row.supplies_id, String(quantity), row.unit);
