@@ -29,7 +29,8 @@ export default function InsumoFormModal({
       detail: formData.get("detail") as string,
       unit: formData.get("unit") as string,
       bestPrice: Number(formData.get("bestPrice")),
-      bestSupplier: formData.get("bestSupplier") as string
+      bestSupplier: formData.get("bestSupplier") as string,
+      isStockable: formData.get("isStockable") === "on"
     };
 
     onSubmit(supply);
@@ -92,7 +93,15 @@ export default function InsumoFormModal({
           </div>
         </div>
 
-
+        <label className="flex items-center gap-2 text-sm text-slate-700 cursor-pointer select-none">
+          <input
+            name="isStockable"
+            type="checkbox"
+            defaultChecked={initialData?.isStockable ?? true}
+            className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+          />
+          Stockeable <span className="text-xs text-slate-400">(desmarcar para servicios, alquileres, etc.)</span>
+        </label>
 
         {/* Submit */}
         <button

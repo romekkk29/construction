@@ -102,6 +102,7 @@ CREATE TABLE IF NOT EXISTS supplies (
     best_price NUMERIC(15, 2),
     best_supplier TEXT,
     unit TEXT,
+    is_stockable BOOLEAN DEFAULT TRUE,
     is_enable BOOLEAN DEFAULT TRUE 
 );
 -- Tabla de Choferes
@@ -138,7 +139,9 @@ CREATE TABLE IF NOT EXISTS nios_supplies (
     detail  TEXT,
     status INTEGER NOT NULL DEFAULT 1,
     is_enable BOOLEAN DEFAULT TRUE,
-    account_id INTEGER REFERENCES cost_accounts(id)
+    account_id INTEGER REFERENCES cost_accounts(id),
+    -- Devolución de mercadería: resta stock y se imputa con precio negativo
+    is_return BOOLEAN DEFAULT FALSE
 );
 -- Tabla de NIOs (Necesidad Interna de Obra)
 CREATE TABLE IF NOT EXISTS nios_defect (
@@ -153,7 +156,9 @@ CREATE TABLE IF NOT EXISTS nios_defect (
     quantity_less NUMERIC(12, 2),
     detail  TEXT,
     status INTEGER NOT NULL DEFAULT 1,
-    is_enable BOOLEAN DEFAULT TRUE
+    is_enable BOOLEAN DEFAULT TRUE,
+    -- Ajuste aplicado a project_stocks por lo recibido en buen estado
+    stock_received NUMERIC(12, 2) DEFAULT 0
 );
 -- Tabla de NIOs (Necesidad Interna de Obra)
 CREATE TABLE IF NOT EXISTS nios_sells (
@@ -178,9 +183,25 @@ CREATE TABLE IF NOT EXISTS nios_driver (
     reception_user_id INTEGER REFERENCES users(id),
     reception_date TIMESTAMP WITH TIME ZONE,
     is_enable BOOLEAN DEFAULT TRUE,
-    quantity_less NUMERIC(12, 2)
+    quantity_less NUMERIC(12, 2),
+    -- Cantidad de esta recepción ya sumada a project_stocks
+    stock_received NUMERIC(12, 2) DEFAULT 0,
+    -- Total recibido sumando todas las cargas (nios_receptions)
+    quantity_received NUMERIC(12, 2) DEFAULT 0
 );
--- Tabla de Stock por Obra
+-- Cargas recibidas en obra (una recepción puede llegar en varias entregas)
+CREATE TABLE IF NOT EXISTS nios_receptions (
+    id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    nios_driver_id INTEGER NOT NULL REFERENCES nios_driver(id),
+    nios_supplies_id INTEGER REFERENCES nios_supplies(id),
+    user_id INTEGER REFERENCES users(id),
+    quantity NUMERIC(12, 2) NOT NULL,
+    detail TEXT,
+    received_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    is_enable BOOLEAN DEFAULT TRUE
+);
+CREATE INDEX IF NOT EXISTS idx_nios_receptions_driver ON nios_receptions(nios_driver_id);
+-- Tabla de Stock por Obra (1 fila por obra + insumo; quantity se suma en recepción NIO y se resta al consumir)
 CREATE TABLE IF NOT EXISTS project_stocks (
     id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     project_id INTEGER REFERENCES projects(id),
@@ -189,6 +210,20 @@ CREATE TABLE IF NOT EXISTS project_stocks (
     unit TEXT,
     last_updated TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     is_enable BOOLEAN DEFAULT TRUE 
+);
+-- Log de consumos de stock
+CREATE TABLE IF NOT EXISTS stock_consumptions (
+    id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    project_stock_id INTEGER NOT NULL REFERENCES project_stocks(id),
+    project_id INTEGER NOT NULL REFERENCES projects(id),
+    supply_id INTEGER NOT NULL REFERENCES supplies(id),
+    user_id INTEGER REFERENCES users(id),
+    quantity NUMERIC(12, 2) NOT NULL,
+    quantity_before NUMERIC(12, 2),
+    quantity_after NUMERIC(12, 2),
+    detail TEXT,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    is_enable BOOLEAN DEFAULT TRUE
 );
 
 
@@ -348,3 +383,15 @@ CREATE INDEX IF NOT EXISTS idx_projected_months_config ON projected_months(proje
 CREATE INDEX IF NOT EXISTS idx_certificates_project ON certificates(project_id);
 CREATE INDEX IF NOT EXISTS idx_certificates_status ON certificates(status);
 CREATE INDEX IF NOT EXISTS idx_construction_book_folder ON construction_book(folder);
+
+-- =============================================
+-- Stock por obra
+-- =============================================
+ALTER TABLE IF EXISTS supplies ADD COLUMN IF NOT EXISTS is_stockable BOOLEAN DEFAULT TRUE;
+ALTER TABLE IF EXISTS nios_driver ADD COLUMN IF NOT EXISTS stock_received NUMERIC(12, 2) DEFAULT 0;
+ALTER TABLE IF EXISTS nios_driver ADD COLUMN IF NOT EXISTS quantity_received NUMERIC(12, 2) DEFAULT 0;
+ALTER TABLE IF EXISTS nios_supplies ADD COLUMN IF NOT EXISTS is_return BOOLEAN DEFAULT FALSE;
+ALTER TABLE IF EXISTS nios_defect ADD COLUMN IF NOT EXISTS stock_received NUMERIC(12, 2) DEFAULT 0;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_project_stocks_project_supply ON project_stocks(project_id, supply_id);
+CREATE INDEX IF NOT EXISTS idx_stock_consumptions_stock ON stock_consumptions(project_stock_id);
+CREATE INDEX IF NOT EXISTS idx_stock_consumptions_project ON stock_consumptions(project_id);

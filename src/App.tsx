@@ -43,6 +43,7 @@ import SupliesComponent from './components/InsumoServicio/Insumos';
 import NioComponent from './components/NIO/Nio'
 import NioDefectComponent from './components/NIO/NioDefect';
 import NioHistoryComponent from './components/NIO/NioHistory';
+import StockComponent from './components/Stock/Stock';
 import Header from './components/Styles/Header';
 import SidebarItem from './components/Styles/SideBarItem';
 import { useAuth } from './components/Login/ProtectedRoute';
@@ -108,6 +109,7 @@ export default function App() {
       case 'nioHistory': return renderNioHistory();
       case 'projects': return renderProjects();
       case 'supplies': return renderSupplies();
+      case 'stock': return isCliente ? renderClientePagos() : <StockComponent />;
       case 'users': return renderUsers();
       case 'nio': return renderNio();
       case 'traza': return renderTraza();
@@ -145,6 +147,7 @@ export default function App() {
                 <SidebarItem icon={CreditCard} label="Pagos de Intangibles" active={activeView === 'pagosIntangibles'} onClick={() => setActiveView('pagosIntangibles')} />
               }
               <SidebarItem icon={Package} label="Logística y compras" active={activeView === 'supplies'} onClick={() => setActiveView('supplies')} />
+              <SidebarItem icon={Warehouse} label="Stock" active={activeView === 'stock'} onClick={() => setActiveView('stock')} />
               <SidebarItem icon={LayoutDashboard} label="Dashboard" active={activeView === 'dashboard'} onClick={() => setActiveView('dashboard')} />
               <SidebarItem icon={TrendingUp} label="Trazabilidad" active={activeView === 'traza'} onClick={() => setActiveView('traza')} />
               <SidebarItem icon={BookOpen} label="Libro de Obra" active={activeView === 'libroObra'} onClick={() => setActiveView('libroObra')} />
@@ -193,6 +196,7 @@ export default function App() {
                     <SidebarItem icon={CreditCard} label="Pagos de Intangibles" active={activeView === 'pagosIntangibles'} onClick={() => { setActiveView('pagosIntangibles'); setSidebarOpen(false); }} />
                   }
                   <SidebarItem icon={Package} label="Insumos" active={activeView === 'supplies'} onClick={() => { setActiveView('supplies'); setSidebarOpen(false); }} />
+                  <SidebarItem icon={Warehouse} label="Stock" active={activeView === 'stock'} onClick={() => { setActiveView('stock'); setSidebarOpen(false); }} />
                   <SidebarItem icon={LayoutDashboard} label="Dashboard" active={activeView === 'dashboard'} onClick={() => { setActiveView('dashboard'); setSidebarOpen(false); }} />
                   <SidebarItem icon={TrendingUp} label="Trazabilidad" active={activeView === 'traza'} onClick={() => { setActiveView('traza'); setSidebarOpen(false); }} />
                   <SidebarItem icon={BookOpen} label="Libro de Obra" active={activeView === 'libroObra'} onClick={() => { setActiveView('libroObra'); setSidebarOpen(false); }} />

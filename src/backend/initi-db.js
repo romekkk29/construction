@@ -31,7 +31,9 @@ async function setupDatabase() {
         DROP TABLE IF EXISTS nios CASCADE;
         DROP TABLE IF EXISTS nios_supplies CASCADE;
         DROP TABLE IF EXISTS nios_sells CASCADE;
+        DROP TABLE IF EXISTS nios_receptions CASCADE;
         DROP TABLE IF EXISTS nios_driver CASCADE;
+        DROP TABLE IF EXISTS stock_consumptions CASCADE;
         DROP TABLE IF EXISTS project_stocks CASCADE;      
         DROP TABLE IF EXISTS roles CASCADE;       
         DROP TABLE IF EXISTS permisions CASCADE;     

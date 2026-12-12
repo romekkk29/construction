@@ -89,6 +89,7 @@ export default function SupliesComponent() {
         setSupplies(prev => [...prev, ...data.map((d: any, i: number) => ({
           id:i,
           isCreatedYet:false,
+          isStockable: true,
           ...d
         }))]);
       alert("Procesamiento completado con éxito");
@@ -271,6 +272,7 @@ export default function SupliesComponent() {
                                 <th className="px-6 py-4 text-sm font-semibold text-slate-600">Código</th>
                                 <th className="px-6 py-4 text-sm font-semibold text-slate-600">Detalle</th>
                                 <th className="px-6 py-4 text-sm font-semibold text-slate-600">Unidad</th>
+                                <th className="px-6 py-4 text-sm font-semibold text-slate-600">Stockeable</th>
                                {user.role_id==1||user.role_id==4||user.role_id==5||user.role_id==6||user.role_id==7?   
                                 <th className="px-6 py-4 text-sm font-semibold text-slate-600">Mejor Precio</th>:null}
                                 <th className="px-6 py-4 text-sm font-semibold text-slate-600">Mejor Proveedor</th>
@@ -285,6 +287,7 @@ export default function SupliesComponent() {
                                     <td className="px-6 py-4 font-mono text-sm text-slate-600">{supply.code}</td>
                                     <td className="px-6 py-4 font-medium text-slate-800">{supply.detail}</td>
                                     <td className="px-6 py-4 text-slate-500">{supply.unit}</td>
+                                    <td className="px-6 py-4 text-slate-500">{supply.isStockable === false ? 'No' : 'Sí'}</td>
                                     <td className="px-6 py-4 text-emerald-600 font-bold">${formatCurrency(supply.bestPrice)}</td>
                                     <td className="px-6 py-4 text-slate-800">{supply.bestSupplier || '-'}</td>
                                    <td className="px-6 py-4">
