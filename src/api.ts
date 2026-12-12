@@ -1,4 +1,4 @@
-import { Project, Supply, User, Role, CostAccount, Driver, ConstructionBookDocument, ProjectStock, StockConsumption } from './backend/types.js';
+import { Project, Supply, User, Role, CostAccount, Driver, ConstructionBookDocument, ProjectStock, StockConsumption, PlanningPersonnel, PlanningTask, PlanningLink, PlanningData } from './backend/types.js';
 
 const API_BASE_URL = '/api';
 
@@ -588,6 +588,119 @@ export const apiClient = {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(data),
+      });
+      if (!res.ok) throw await res.json();
+      return res.json();
+    },
+  },
+  personnel: {
+    list: async (): Promise<PlanningPersonnel[]> => {
+      const res = await fetch(`${API_BASE_URL}/personnel`);
+      if (!res.ok) throw await res.json();
+      return res.json();
+    },
+    create: async (data: { name: string; roleTitle?: string; phone?: string; notes?: string }): Promise<PlanningPersonnel> => {
+      const res = await fetch(`${API_BASE_URL}/personnel`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(data),
+      });
+      if (!res.ok) throw await res.json();
+      return res.json();
+    },
+    update: async (id: number, data: { name: string; roleTitle?: string; phone?: string; notes?: string }): Promise<PlanningPersonnel> => {
+      const res = await fetch(`${API_BASE_URL}/personnel/${id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(data),
+      });
+      if (!res.ok) throw await res.json();
+      return res.json();
+    },
+    delete: async (id: number): Promise<{ message: string }> => {
+      const res = await fetch(`${API_BASE_URL}/personnel/${id}`, {
+        method: 'DELETE',
+      });
+      if (!res.ok) throw await res.json();
+      return res.json();
+    },
+  },
+  planning: {
+    get: async (projectId: number): Promise<PlanningData> => {
+      const res = await fetch(`${API_BASE_URL}/planning/${projectId}`);
+      if (!res.ok) throw await res.json();
+      return res.json();
+    },
+    createTask: async (
+      projectId: number,
+      data: {
+        text: string;
+        details?: string;
+        parentId?: number | null;
+        startDate: string;
+        endDate?: string | null;
+        duration?: number;
+        progress?: number;
+        taskType?: 'task' | 'summary' | 'milestone';
+        open?: boolean;
+        sortOrder?: number;
+        assignees?: { personnelIds: number[]; userIds: number[] };
+      }
+    ): Promise<PlanningTask> => {
+      const res = await fetch(`${API_BASE_URL}/planning/${projectId}/tasks`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(data),
+      });
+      if (!res.ok) throw await res.json();
+      return res.json();
+    },
+    updateTask: async (
+      id: number,
+      data: Partial<{
+        text: string;
+        details: string;
+        parentId: number | null;
+        startDate: string;
+        endDate: string | null;
+        duration: number;
+        progress: number;
+        taskType: 'task' | 'summary' | 'milestone';
+        open: boolean;
+        sortOrder: number;
+        assignees: { personnelIds: number[]; userIds: number[] };
+      }>
+    ): Promise<PlanningTask> => {
+      const res = await fetch(`${API_BASE_URL}/planning/tasks/${id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(data),
+      });
+      if (!res.ok) throw await res.json();
+      return res.json();
+    },
+    deleteTask: async (id: number): Promise<{ message: string }> => {
+      const res = await fetch(`${API_BASE_URL}/planning/tasks/${id}`, {
+        method: 'DELETE',
+      });
+      if (!res.ok) throw await res.json();
+      return res.json();
+    },
+    createLink: async (
+      projectId: number,
+      data: { source: number; target: number; type?: 'e2s' | 's2s' | 'e2e' | 's2e' }
+    ): Promise<PlanningLink> => {
+      const res = await fetch(`${API_BASE_URL}/planning/${projectId}/links`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(data),
+      });
+      if (!res.ok) throw await res.json();
+      return res.json();
+    },
+    deleteLink: async (id: number): Promise<{ message: string }> => {
+      const res = await fetch(`${API_BASE_URL}/planning/links/${id}`, {
+        method: 'DELETE',
       });
       if (!res.ok) throw await res.json();
       return res.json();

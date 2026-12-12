@@ -395,3 +395,65 @@ ALTER TABLE IF EXISTS nios_defect ADD COLUMN IF NOT EXISTS stock_received NUMERI
 CREATE UNIQUE INDEX IF NOT EXISTS uq_project_stocks_project_supply ON project_stocks(project_id, supply_id);
 CREATE INDEX IF NOT EXISTS idx_stock_consumptions_stock ON stock_consumptions(project_stock_id);
 CREATE INDEX IF NOT EXISTS idx_stock_consumptions_project ON stock_consumptions(project_id);
+
+-- =============================================
+-- Planning (SVAR React Gantt) y Personal de obra
+-- =============================================
+CREATE TABLE IF NOT EXISTS planning_personnel (
+    id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    name TEXT NOT NULL,
+    role_title TEXT,
+    phone TEXT,
+    notes TEXT,
+    is_enable BOOLEAN DEFAULT TRUE,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS planning_tasks (
+    id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    project_id INTEGER NOT NULL REFERENCES projects(id),
+    parent_id INTEGER REFERENCES planning_tasks(id) ON DELETE CASCADE,
+    text TEXT NOT NULL,
+    details TEXT,
+    start_date DATE NOT NULL,
+    end_date DATE,
+    duration INTEGER NOT NULL DEFAULT 1,
+    progress NUMERIC(5, 2) NOT NULL DEFAULT 0,
+    task_type TEXT NOT NULL DEFAULT 'task',
+    open BOOLEAN NOT NULL DEFAULT TRUE,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_by INTEGER REFERENCES users(id),
+    updated_by INTEGER REFERENCES users(id),
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    is_enable BOOLEAN DEFAULT TRUE
+);
+
+CREATE TABLE IF NOT EXISTS planning_links (
+    id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    project_id INTEGER NOT NULL REFERENCES projects(id),
+    source_task_id INTEGER NOT NULL REFERENCES planning_tasks(id) ON DELETE CASCADE,
+    target_task_id INTEGER NOT NULL REFERENCES planning_tasks(id) ON DELETE CASCADE,
+    link_type TEXT NOT NULL DEFAULT 'e2s',
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    is_enable BOOLEAN DEFAULT TRUE
+);
+
+CREATE TABLE IF NOT EXISTS planning_task_assignees (
+    id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    task_id INTEGER NOT NULL REFERENCES planning_tasks(id) ON DELETE CASCADE,
+    personnel_id INTEGER REFERENCES planning_personnel(id) ON DELETE CASCADE,
+    user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT chk_planning_assignee_one CHECK (
+        (personnel_id IS NOT NULL AND user_id IS NULL) OR
+        (personnel_id IS NULL AND user_id IS NOT NULL)
+    )
+);
+
+CREATE INDEX IF NOT EXISTS idx_planning_tasks_project ON planning_tasks(project_id);
+CREATE INDEX IF NOT EXISTS idx_planning_tasks_parent ON planning_tasks(parent_id);
+CREATE INDEX IF NOT EXISTS idx_planning_links_project ON planning_links(project_id);
+CREATE INDEX IF NOT EXISTS idx_planning_task_assignees_task ON planning_task_assignees(task_id);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_planning_task_personnel ON planning_task_assignees(task_id, personnel_id) WHERE personnel_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_planning_task_user ON planning_task_assignees(task_id, user_id) WHERE user_id IS NOT NULL;

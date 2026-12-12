@@ -2307,6 +2307,402 @@ app.put('/api/certificates/:id', asyncHandler(async (req: any, res: any) => {
   res.json(mapCertRow(full.rows[0]));
 }));
 
+/* ---------- PLANNING (SVAR GANTT) & PERSONAL DE OBRA ---------- */
+
+const formatDateOnly = (val: any): string | null => {
+  if (!val) return null;
+  if (val instanceof Date) {
+    const y = val.getFullYear();
+    const m = String(val.getMonth() + 1).padStart(2, '0');
+    const d = String(val.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+  return String(val).split('T')[0];
+};
+
+const fetchAssigneesByTaskIds = async (taskIds: number[]): Promise<Map<number, any[]>> => {
+  const map = new Map<number, any[]>();
+  if (taskIds.length === 0) return map;
+  const res = await pool.query(`
+    SELECT
+      pta.task_id,
+      pta.personnel_id,
+      pta.user_id,
+      pp.name AS personnel_name,
+      pp.role_title AS personnel_role,
+      TRIM(CONCAT(u.name, ' ', COALESCE(u.last_name, ''))) AS user_name,
+      r.name AS user_role
+    FROM planning_task_assignees pta
+    LEFT JOIN planning_personnel pp ON pta.personnel_id = pp.id AND pp.is_enable = TRUE
+    LEFT JOIN users u ON pta.user_id = u.id AND u.is_enable = TRUE
+    LEFT JOIN roles r ON u.role_id = r.id
+    WHERE pta.task_id = ANY($1::int[])
+    ORDER BY pta.id ASC
+  `, [taskIds]);
+
+  for (const row of res.rows) {
+    const list = map.get(row.task_id) || [];
+    if (row.personnel_id && row.personnel_name) {
+      list.push({
+        type: 'personnel',
+        personnelId: row.personnel_id,
+        name: row.personnel_name,
+        roleTitle: row.personnel_role || undefined,
+      });
+    } else if (row.user_id && row.user_name) {
+      list.push({
+        type: 'user',
+        userId: row.user_id,
+        name: row.user_name,
+        roleTitle: row.user_role || undefined,
+      });
+    }
+    map.set(row.task_id, list);
+  }
+  return map;
+};
+
+const mapPlanningTaskRow = (row: any, assignees: any[] = []) => ({
+  id: row.id,
+  projectId: row.project_id,
+  parentId: row.parent_id ?? null,
+  text: row.text,
+  details: row.details || '',
+  startDate: formatDateOnly(row.start_date),
+  endDate: formatDateOnly(row.end_date),
+  duration: Number(row.duration ?? 1),
+  progress: Number(row.progress ?? 0),
+  taskType: (row.task_type || 'task') as 'task' | 'summary' | 'milestone',
+  open: row.open !== false,
+  sortOrder: Number(row.sort_order ?? 0),
+  assignees,
+});
+
+// --- Catálogo de Personal de obra ---
+app.get('/api/personnel', asyncHandler(async (_req: any, res: any) => {
+  const result = await pool.query(`
+    SELECT id, name, role_title, phone, notes, is_enable, created_at
+    FROM planning_personnel
+    WHERE is_enable = TRUE
+    ORDER BY name ASC
+  `);
+  res.json(result.rows.map((r: any) => ({
+    id: r.id,
+    name: r.name,
+    roleTitle: r.role_title || '',
+    phone: r.phone || '',
+    notes: r.notes || '',
+    isEnable: r.is_enable,
+    createdAt: r.created_at,
+  })));
+}));
+
+app.post('/api/personnel', asyncHandler(async (req: any, res: any) => {
+  const { name, roleTitle, phone, notes } = req.body;
+  if (!name || !String(name).trim()) {
+    return res.status(400).json({ message: 'El nombre del personal es obligatorio' });
+  }
+  const ins = await pool.query(`
+    INSERT INTO planning_personnel (name, role_title, phone, notes)
+    VALUES ($1, $2, $3, $4)
+    RETURNING id, name, role_title, phone, notes, is_enable, created_at
+  `, [String(name).trim(), roleTitle ? String(roleTitle).trim() : null, phone ? String(phone).trim() : null, notes ? String(notes).trim() : null]);
+  const r = ins.rows[0];
+  res.status(201).json({
+    id: r.id,
+    name: r.name,
+    roleTitle: r.role_title || '',
+    phone: r.phone || '',
+    notes: r.notes || '',
+    isEnable: r.is_enable,
+    createdAt: r.created_at,
+  });
+}));
+
+app.put('/api/personnel/:id', asyncHandler(async (req: any, res: any) => {
+  const id = parseInt(req.params.id, 10);
+  const { name, roleTitle, phone, notes } = req.body;
+  if (!name || !String(name).trim()) {
+    return res.status(400).json({ message: 'El nombre del personal es obligatorio' });
+  }
+  const upd = await pool.query(`
+    UPDATE planning_personnel
+    SET name = $1, role_title = $2, phone = $3, notes = $4
+    WHERE id = $5 AND is_enable = TRUE
+    RETURNING id, name, role_title, phone, notes, is_enable, created_at
+  `, [String(name).trim(), roleTitle ? String(roleTitle).trim() : null, phone ? String(phone).trim() : null, notes ? String(notes).trim() : null, id]);
+  if (upd.rows.length === 0) {
+    return res.status(404).json({ message: 'Personal no encontrado' });
+  }
+  const r = upd.rows[0];
+  res.json({
+    id: r.id,
+    name: r.name,
+    roleTitle: r.role_title || '',
+    phone: r.phone || '',
+    notes: r.notes || '',
+    isEnable: r.is_enable,
+    createdAt: r.created_at,
+  });
+}));
+
+app.delete('/api/personnel/:id', asyncHandler(async (req: any, res: any) => {
+  const id = parseInt(req.params.id, 10);
+  await pool.query(`UPDATE planning_personnel SET is_enable = FALSE WHERE id = $1`, [id]);
+  await pool.query(`DELETE FROM planning_task_assignees WHERE personnel_id = $1`, [id]);
+  res.json({ message: 'Personal eliminado' });
+}));
+
+// --- Planning por Obra ---
+app.get('/api/planning/:projectId', asyncHandler(async (req: any, res: any) => {
+  const projectId = parseInt(req.params.projectId, 10);
+  if (!projectId) return res.status(400).json({ message: 'projectId inválido' });
+
+  const tasksRes = await pool.query(`
+    SELECT * FROM planning_tasks
+    WHERE project_id = $1 AND is_enable = TRUE
+    ORDER BY sort_order ASC, id ASC
+  `, [projectId]);
+
+  const taskIds = tasksRes.rows.map((r: any) => r.id);
+  const assigneesMap = await fetchAssigneesByTaskIds(taskIds);
+
+  const linksRes = await pool.query(`
+    SELECT id, project_id, source_task_id, target_task_id, link_type
+    FROM planning_links
+    WHERE project_id = $1 AND is_enable = TRUE
+    ORDER BY id ASC
+  `, [projectId]);
+
+  res.json({
+    tasks: tasksRes.rows.map((r: any) => mapPlanningTaskRow(r, assigneesMap.get(r.id) || [])),
+    links: linksRes.rows.map((l: any) => ({
+      id: l.id,
+      projectId: l.project_id,
+      source: l.source_task_id,
+      target: l.target_task_id,
+      type: l.link_type || 'e2s',
+    })),
+  });
+}));
+
+app.post('/api/planning/:projectId/tasks', asyncHandler(async (req: any, res: any) => {
+  const authUser = req.user as any;
+  const projectId = parseInt(req.params.projectId, 10);
+  if (!projectId) return res.status(400).json({ message: 'projectId inválido' });
+
+  const {
+    text,
+    details,
+    parentId,
+    startDate,
+    endDate,
+    duration,
+    progress,
+    taskType,
+    open,
+    sortOrder,
+    assignees,
+  } = req.body;
+
+  if (!text || !String(text).trim()) {
+    return res.status(400).json({ message: 'El nombre de la actividad es obligatorio' });
+  }
+  const safeStart = startDate || formatDateOnly(new Date());
+  const safeDuration = taskType === 'milestone' ? 0 : Math.max(1, Number(duration ?? 1));
+  const safeProgress = Math.min(100, Math.max(0, Number(progress ?? 0)));
+  const safeParent = parentId && Number(parentId) > 0 ? Number(parentId) : null;
+  const safeType = ['task', 'summary', 'milestone'].includes(taskType) ? taskType : 'task';
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const orderRes = await client.query(
+      `SELECT COALESCE(MAX(sort_order), 0) + 1 AS next_order FROM planning_tasks WHERE project_id = $1`,
+      [projectId]
+    );
+    const nextOrder = sortOrder !== undefined ? Number(sortOrder) : Number(orderRes.rows[0].next_order);
+
+    const ins = await client.query(`
+      INSERT INTO planning_tasks (
+        project_id, parent_id, text, details, start_date, end_date,
+        duration, progress, task_type, open, sort_order, created_by, updated_by
+      )
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $12)
+      RETURNING *
+    `, [
+      projectId,
+      safeParent,
+      String(text).trim(),
+      details ? String(details) : null,
+      safeStart,
+      endDate || null,
+      safeDuration,
+      safeProgress,
+      safeType,
+      open !== false,
+      nextOrder,
+      authUser?.id ?? null,
+    ]);
+
+    const taskRow = ins.rows[0];
+    if (assignees) {
+      const pIds: number[] = Array.isArray(assignees.personnelIds) ? assignees.personnelIds : [];
+      const uIds: number[] = Array.isArray(assignees.userIds) ? assignees.userIds : [];
+      for (const pid of pIds) {
+        await client.query(
+          `INSERT INTO planning_task_assignees (task_id, personnel_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
+          [taskRow.id, pid]
+        );
+      }
+      for (const uid of uIds) {
+        await client.query(
+          `INSERT INTO planning_task_assignees (task_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
+          [taskRow.id, uid]
+        );
+      }
+    }
+
+    await client.query('COMMIT');
+    const assigneesMap = await fetchAssigneesByTaskIds([taskRow.id]);
+    res.status(201).json(mapPlanningTaskRow(taskRow, assigneesMap.get(taskRow.id) || []));
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
+  }
+}));
+
+app.put('/api/planning/tasks/:id', asyncHandler(async (req: any, res: any) => {
+  const authUser = req.user as any;
+  const id = parseInt(req.params.id, 10);
+  if (!id) return res.status(400).json({ message: 'ID de actividad inválido' });
+
+  const {
+    text,
+    details,
+    parentId,
+    startDate,
+    endDate,
+    duration,
+    progress,
+    taskType,
+    open,
+    sortOrder,
+    assignees,
+  } = req.body;
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const sets: string[] = ['updated_at = NOW()', `updated_by = $1`];
+    const vals: any[] = [authUser?.id ?? null];
+    let p = 2;
+
+    if (text !== undefined) { sets.push(`text = $${p++}`); vals.push(String(text).trim()); }
+    if (details !== undefined) { sets.push(`details = $${p++}`); vals.push(details ? String(details) : null); }
+    if (parentId !== undefined) {
+      const safeParent = parentId && Number(parentId) > 0 && Number(parentId) !== id ? Number(parentId) : null;
+      sets.push(`parent_id = $${p++}`);
+      vals.push(safeParent);
+    }
+    if (startDate !== undefined && startDate !== null) { sets.push(`start_date = $${p++}`); vals.push(startDate); }
+    if (endDate !== undefined) { sets.push(`end_date = $${p++}`); vals.push(endDate || null); }
+    if (duration !== undefined) { sets.push(`duration = $${p++}`); vals.push(Math.max(0, Number(duration))); }
+    if (progress !== undefined) { sets.push(`progress = $${p++}`); vals.push(Math.min(100, Math.max(0, Number(progress)))); }
+    if (taskType !== undefined && ['task', 'summary', 'milestone'].includes(taskType)) {
+      sets.push(`task_type = $${p++}`);
+      vals.push(taskType);
+    }
+    if (open !== undefined) { sets.push(`open = $${p++}`); vals.push(Boolean(open)); }
+    if (sortOrder !== undefined) { sets.push(`sort_order = $${p++}`); vals.push(Number(sortOrder)); }
+
+    vals.push(id);
+    const upd = await client.query(
+      `UPDATE planning_tasks SET ${sets.join(', ')} WHERE id = $${p} AND is_enable = TRUE RETURNING *`,
+      vals
+    );
+    if (upd.rows.length === 0) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ message: 'Actividad no encontrada' });
+    }
+
+    if (assignees !== undefined) {
+      await client.query(`DELETE FROM planning_task_assignees WHERE task_id = $1`, [id]);
+      const pIds: number[] = Array.isArray(assignees.personnelIds) ? assignees.personnelIds : [];
+      const uIds: number[] = Array.isArray(assignees.userIds) ? assignees.userIds : [];
+      for (const pid of pIds) {
+        await client.query(
+          `INSERT INTO planning_task_assignees (task_id, personnel_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
+          [id, pid]
+        );
+      }
+      for (const uid of uIds) {
+        await client.query(
+          `INSERT INTO planning_task_assignees (task_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
+          [id, uid]
+        );
+      }
+    }
+
+    await client.query('COMMIT');
+    const assigneesMap = await fetchAssigneesByTaskIds([id]);
+    res.json(mapPlanningTaskRow(upd.rows[0], assigneesMap.get(id) || []));
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
+  }
+}));
+
+app.delete('/api/planning/tasks/:id', asyncHandler(async (req: any, res: any) => {
+  const id = parseInt(req.params.id, 10);
+  if (!id) return res.status(400).json({ message: 'ID inválido' });
+  await pool.query(`DELETE FROM planning_tasks WHERE id = $1`, [id]);
+  res.json({ message: 'Actividad eliminada' });
+}));
+
+app.post('/api/planning/:projectId/links', asyncHandler(async (req: any, res: any) => {
+  const projectId = parseInt(req.params.projectId, 10);
+  const { source, target, type } = req.body;
+  if (!projectId || !source || !target) {
+    return res.status(400).json({ message: 'projectId, source y target son obligatorios' });
+  }
+  const safeType = ['e2s', 's2s', 'e2e', 's2e'].includes(type) ? type : 'e2s';
+  const existing = await pool.query(
+    `SELECT id, project_id, source_task_id, target_task_id, link_type
+     FROM planning_links
+     WHERE project_id = $1 AND source_task_id = $2 AND target_task_id = $3 AND link_type = $4 AND is_enable = TRUE`,
+    [projectId, source, target, safeType]
+  );
+  if (existing.rows.length > 0) {
+    const l = existing.rows[0];
+    return res.json({ id: l.id, projectId: l.project_id, source: l.source_task_id, target: l.target_task_id, type: l.link_type });
+  }
+  const ins = await pool.query(`
+    INSERT INTO planning_links (project_id, source_task_id, target_task_id, link_type)
+    VALUES ($1, $2, $3, $4)
+    RETURNING id, project_id, source_task_id, target_task_id, link_type
+  `, [projectId, source, target, safeType]);
+  const l = ins.rows[0];
+  res.status(201).json({
+    id: l.id,
+    projectId: l.project_id,
+    source: l.source_task_id,
+    target: l.target_task_id,
+    type: l.link_type,
+  });
+}));
+
+app.delete('/api/planning/links/:id', asyncHandler(async (req: any, res: any) => {
+  const id = parseInt(req.params.id, 10);
+  if (!id) return res.status(400).json({ message: 'ID inválido' });
+  await pool.query(`DELETE FROM planning_links WHERE id = $1`, [id]);
+  res.json({ message: 'Dependencia eliminada' });
+}));
+
 /* ---------- FRONTEND ---------- */
 app.use(express.static(path.join(__dirname, '../../dist')));
 

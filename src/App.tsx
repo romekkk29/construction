@@ -33,7 +33,8 @@ import {
   Receipt,
   PieChart,
   BookOpen,
-  BarChart2
+  BarChart2,
+  CalendarRange
 } from 'lucide-react';
 
 import UsersComponent from "./components/Users/Users"
@@ -44,6 +45,7 @@ import NioComponent from './components/NIO/Nio'
 import NioDefectComponent from './components/NIO/NioDefect';
 import NioHistoryComponent from './components/NIO/NioHistory';
 import StockComponent from './components/Stock/Stock';
+import PlanningComponent from './components/Planning/Planning';
 import Header from './components/Styles/Header';
 import SidebarItem from './components/Styles/SideBarItem';
 import { useAuth } from './components/Login/ProtectedRoute';
@@ -110,6 +112,7 @@ export default function App() {
       case 'projects': return renderProjects();
       case 'supplies': return renderSupplies();
       case 'stock': return isCliente ? renderClientePagos() : <StockComponent />;
+      case 'planning': return isCliente ? renderClientePagos() : <PlanningComponent />;
       case 'users': return renderUsers();
       case 'nio': return renderNio();
       case 'traza': return renderTraza();
@@ -143,6 +146,7 @@ export default function App() {
               <SidebarItem icon={AlertCircle} label="NIO Defectuosa" active={activeView === 'nioDefect'} onClick={() => { setActiveView('nioDefect') }} />
               <SidebarItem icon={History} label="Historial NIOs" active={activeView === 'nioHistory'} onClick={() => setActiveView('nioHistory')} />
               <SidebarItem icon={Construction} label="Obras y Presupuestos" active={activeView === 'projects'} onClick={() => setActiveView('projects')} />
+              <SidebarItem icon={CalendarRange} label="Planning" active={activeView === 'planning'} onClick={() => setActiveView('planning')} />
               {user.role_id !== 2 && user.role_id !== 3 &&
                 <SidebarItem icon={CreditCard} label="Pagos de Intangibles" active={activeView === 'pagosIntangibles'} onClick={() => setActiveView('pagosIntangibles')} />
               }
@@ -190,6 +194,7 @@ export default function App() {
                   <SidebarItem icon={AlertCircle} label="NIO Defectuosa" active={activeView === 'nioDefect'} onClick={() => { setActiveView('nioDefect'); setSidebarOpen(false); }} />
                   <SidebarItem icon={History} label="Historial NIOs" active={activeView === 'nioHistory'} onClick={() => { setActiveView('nioHistory'); setSidebarOpen(false); }} />
                   <SidebarItem icon={Construction} label="Obras" active={activeView === 'projects'} onClick={() => { setActiveView('projects'); setSidebarOpen(false); }} />
+                  <SidebarItem icon={CalendarRange} label="Planning" active={activeView === 'planning'} onClick={() => { setActiveView('planning'); setSidebarOpen(false); }} />
                   {user.role_id !== 2 && user.role_id !== 3 &&
                     <SidebarItem icon={CreditCard} label="Pagos de Intangibles" active={activeView === 'pagosIntangibles'} onClick={() => { setActiveView('pagosIntangibles'); setSidebarOpen(false); }} />
                   }

@@ -190,7 +190,54 @@ export interface ClientPayment {
   createdAt?: string;
 }
 
-export type ViewType = 'dashboard' | 'projects' | 'supplies' | 'stock' | 'nio' | 'traceability' | 'pagosIntangibles' | 'nioDefect' | 'nioHistory' | 'traza' | 'users' | 'clientePagos' | 'clienteAvances' | 'clienteFacturas' | 'clientePresupuesto' | 'libroObra' | 'avanceCertificado';
+export type ViewType = 'dashboard' | 'projects' | 'supplies' | 'stock' | 'planning' | 'nio' | 'traceability' | 'pagosIntangibles' | 'nioDefect' | 'nioHistory' | 'traza' | 'users' | 'clientePagos' | 'clienteAvances' | 'clienteFacturas' | 'clientePresupuesto' | 'libroObra' | 'avanceCertificado';
+
+export interface PlanningPersonnel {
+  id: number;
+  name: string;
+  roleTitle?: string;
+  phone?: string;
+  notes?: string;
+  isEnable?: boolean;
+  createdAt?: string;
+}
+
+export interface PlanningAssignee {
+  type: 'personnel' | 'user';
+  personnelId?: number;
+  userId?: number;
+  name: string;
+  roleTitle?: string;
+}
+
+export interface PlanningTask {
+  id: number;
+  projectId: number;
+  parentId: number | null;
+  text: string;
+  details?: string;
+  startDate: string;
+  endDate?: string | null;
+  duration: number;
+  progress: number;
+  taskType: 'task' | 'summary' | 'milestone';
+  open: boolean;
+  sortOrder: number;
+  assignees: PlanningAssignee[];
+}
+
+export interface PlanningLink {
+  id: number;
+  projectId: number;
+  source: number;
+  target: number;
+  type: 'e2s' | 's2s' | 'e2e' | 's2e';
+}
+
+export interface PlanningData {
+  tasks: PlanningTask[];
+  links: PlanningLink[];
+}
 
 export type ConstructionBookFolder = 'ley' | 'pliegos' | 'orden' | 'nota';
 
