@@ -79,6 +79,7 @@ function monthName(month: number): string {
 export default function AvanceCertificadoComponent() {
   const { user } = useAuth();
   const isAdmin = user?.role_id === 1;
+  const canViewAll = [1, 4, 5, 6, 7].includes(user?.role_id);
   const isGerente = user?.role_id === 2;
   const isJefe = user?.role_id === 3;
   const isCliente = user?.role_id === 8;
@@ -155,7 +156,7 @@ export default function AvanceCertificadoComponent() {
       try {
         const allProjects = await apiClient.projects.list();
         const enabled = allProjects.filter((p: Project) => p.isEnable !== false);
-        if (isAdmin) {
+        if (canViewAll) {
           setProjects(enabled);
         } else if (isGerente) {
           setProjects(enabled.filter((p: Project) => p.generalManager === user.id));

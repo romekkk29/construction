@@ -8,6 +8,7 @@ import Modal from "../Styles/Modal";
 export default function ClientePagosComponent() {
   const { user } = useAuth();
   const isAdmin = user?.role_id === 1;
+  const canViewAll = [1, 4, 5, 6, 7].includes(user?.role_id);
   const canCreate = user?.role_id === 1 || user?.role_id === 2 || user?.role_id === 3;
 
   const [payments, setPayments] = useState<ClientPayment[]>([]);
@@ -42,11 +43,11 @@ export default function ClientePagosComponent() {
         const [paymentsData, projectsData, assignedIds] = await Promise.all([
           apiClient.clientPayments.list(),
           apiClient.projects.list(),
-          isAdmin || user?.role_id === 2 || user?.role_id === 3 ? Promise.resolve(null) : apiClient.projectUsers.getByUser(user.id),
+          canViewAll || user?.role_id === 2 || user?.role_id === 3 ? Promise.resolve(null) : apiClient.projectUsers.getByUser(user.id),
         ]);
         setPayments(paymentsData);
         const enabled = projectsData.filter((p) => p.isEnable !== false);
-        if (isAdmin) {
+        if (canViewAll) {
           setProjects(enabled);
         } else if (user?.role_id === 2) {
           setProjects(enabled.filter((p) => p.generalManager === user.id));

@@ -1796,7 +1796,7 @@ app.get('/api/client-payments', asyncHandler(async (req: any, res: any) => {
     JOIN projects p ON cp.project_id = p.id
     LEFT JOIN users cu ON cp.created_by = cu.id
     LEFT JOIN project_users pu ON cp.project_id = pu.project_id AND pu.is_enable = TRUE`;
-  if (authUser.role_id === 1) {
+  if ([1, 4, 5, 6, 7].includes(authUser.role_id)) {
     result = await pool.query(`${baseQuery} WHERE cp.is_enable = TRUE GROUP BY cp.id, p.name, cu.name ORDER BY cp.created_at DESC`);
   } else {
     result = await pool.query(`${baseQuery} WHERE cp.is_enable = TRUE AND (p.general_manager_id = $1 OR p.project_manager_id = $1 OR cp.project_id IN (SELECT project_id FROM project_users WHERE user_id = $1 AND is_enable = TRUE)) GROUP BY cp.id, p.name, cu.name ORDER BY cp.created_at DESC`, [authUser.id]);
@@ -1868,7 +1868,7 @@ app.get('/api/project-advances', asyncHandler(async (req: any, res: any) => {
     JOIN projects p ON pa.project_id = p.id
     LEFT JOIN users cu ON pa.created_by = cu.id
     LEFT JOIN project_users pu ON pa.project_id = pu.project_id AND pu.is_enable = TRUE`;
-  if (authUser.role_id === 1) {
+  if ([1, 4, 5, 6, 7].includes(authUser.role_id)) {
     result = await pool.query(`${baseQuery} WHERE pa.is_enable = TRUE GROUP BY pa.id, p.name, cu.name ORDER BY pa.created_at DESC`);
   } else {
     result = await pool.query(`${baseQuery} WHERE pa.is_enable = TRUE AND (p.general_manager_id = $1 OR p.project_manager_id = $1 OR pa.project_id IN (SELECT project_id FROM project_users WHERE user_id = $1 AND is_enable = TRUE)) GROUP BY pa.id, p.name, cu.name ORDER BY pa.created_at DESC`, [authUser.id]);
@@ -1939,7 +1939,7 @@ app.get('/api/project-invoices', asyncHandler(async (req: any, res: any) => {
     JOIN projects p ON pi.project_id = p.id
     LEFT JOIN users cu ON pi.created_by = cu.id
     LEFT JOIN project_users pu ON pi.project_id = pu.project_id AND pu.is_enable = TRUE`;
-  if (authUser.role_id === 1) {
+  if ([1, 4, 5, 6, 7].includes(authUser.role_id)) {
     result = await pool.query(`${baseQuery} WHERE pi.is_enable = TRUE GROUP BY pi.id, p.name, cu.name ORDER BY pi.created_at DESC`);
   } else {
     result = await pool.query(`${baseQuery} WHERE pi.is_enable = TRUE AND (p.general_manager_id = $1 OR p.project_manager_id = $1 OR pi.project_id IN (SELECT project_id FROM project_users WHERE user_id = $1 AND is_enable = TRUE)) GROUP BY pi.id, p.name, cu.name ORDER BY pi.created_at DESC`, [authUser.id]);

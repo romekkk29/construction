@@ -7,6 +7,7 @@ import { Project } from "../../backend/types";
 export default function ClientePresupuestoComponent() {
   const { user } = useAuth();
   const isAdmin = user?.role_id === 1;
+  const canViewAll = [1, 4, 5, 6, 7].includes(user?.role_id);
 
   const [projects, setProjects] = useState<Project[]>([]);
   const [selectedProject, setSelectedProject] = useState<Project | null>(null);
@@ -20,10 +21,10 @@ export default function ClientePresupuestoComponent() {
       try {
         const [allProjects, assignedIds] = await Promise.all([
           apiClient.projects.list(),
-          isAdmin || user?.role_id === 2 || user?.role_id === 3 ? Promise.resolve(null) : apiClient.projectUsers.getByUser(user.id),
+          canViewAll || user?.role_id === 2 || user?.role_id === 3 ? Promise.resolve(null) : apiClient.projectUsers.getByUser(user.id),
         ]);
         const enabled = allProjects.filter((p) => p.isEnable !== false);
-        if (isAdmin) {
+        if (canViewAll) {
           setProjects(enabled);
         } else if (user?.role_id === 2) {
           setProjects(enabled.filter((p) => p.generalManager === user.id));

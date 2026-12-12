@@ -162,9 +162,7 @@ export default function App() {
  */}                  <SidebarItem icon={Building2} label="Reportes de Obra" active={activeView === 'clienteAvances'} onClick={() => setActiveView('clienteAvances')} />
                   <SidebarItem icon={Receipt} label="Documentos" active={activeView === 'clienteFacturas'} onClick={() => setActiveView('clienteFacturas')} />
                   <SidebarItem icon={PieChart} label="Avance del Presupuesto" active={activeView === 'clientePresupuesto'} onClick={() => setActiveView('clientePresupuesto')} />
-                  {(user.role_id === 1 || user.role_id === 2 || user.role_id === 3) && (
-                    <SidebarItem icon={BarChart2} label="Avance Certificado" active={activeView === 'avanceCertificado'} onClick={() => setActiveView('avanceCertificado')} />
-                  )}
+                  <SidebarItem icon={BarChart2} label="Avance Certificado" active={activeView === 'avanceCertificado'} onClick={() => setActiveView('avanceCertificado')} />
                 </>
               )}
             </>
@@ -209,11 +207,9 @@ export default function App() {
                       <span className="px-3 text-[10px] font-bold text-slate-400 uppercase tracking-wider">Portal Cliente</span>
 {/*                       <SidebarItem icon={Wallet} label="Pagos Clientes" active={activeView === 'clientePagos'} onClick={() => { setActiveView('clientePagos'); setSidebarOpen(false); }} />
  */}                      <SidebarItem icon={Building2} label="Reportes de Obra" active={activeView === 'clienteAvances'} onClick={() => { setActiveView('clienteAvances'); setSidebarOpen(false); }} />
-                      <SidebarItem icon={Receipt} label="Facturas" active={activeView === 'clienteFacturas'} onClick={() => { setActiveView('clienteFacturas'); setSidebarOpen(false); }} />
+                      <SidebarItem icon={Receipt} label="Documentos" active={activeView === 'clienteFacturas'} onClick={() => { setActiveView('clienteFacturas'); setSidebarOpen(false); }} />
                       <SidebarItem icon={PieChart} label="Avance del Presupuesto" active={activeView === 'clientePresupuesto'} onClick={() => { setActiveView('clientePresupuesto'); setSidebarOpen(false); }} />
-                      {(user.role_id === 1 || user.role_id === 2 || user.role_id === 3) && (
-                        <SidebarItem icon={BarChart2} label="Avance Certificado" active={activeView === 'avanceCertificado'} onClick={() => { setActiveView('avanceCertificado'); setSidebarOpen(false); }} />
-                      )}
+                      <SidebarItem icon={BarChart2} label="Avance Certificado" active={activeView === 'avanceCertificado'} onClick={() => { setActiveView('avanceCertificado'); setSidebarOpen(false); }} />
                     </>
                   )}
                 </>
@@ -244,9 +240,7 @@ export default function App() {
             <button onClick={() => setActiveView('dashboard')} className={`p-2 rounded-full ${activeView === 'dashboard' ? 'text-blue-600' : 'text-slate-400'}`}><LayoutDashboard className="h-6 w-6" /></button>
             <button onClick={() => setActiveView('traza')} className={`p-2 rounded-full ${activeView === 'traza' ? 'text-blue-600' : 'text-slate-400'}`}><TrendingUp className="h-6 w-6" /></button>
             <button onClick={() => setActiveView('libroObra')} className={`p-2 rounded-full ${activeView === 'libroObra' ? 'text-blue-600' : 'text-slate-400'}`}><BookOpen className="h-6 w-6" /></button>
-            {(user.role_id === 1 || user.role_id === 2 || user.role_id === 3) && (
-              <button onClick={() => setActiveView('avanceCertificado')} className={`p-2 rounded-full ${activeView === 'avanceCertificado' ? 'text-blue-600' : 'text-slate-400'}`}><BarChart2 className="h-6 w-6" /></button>
-            )}
+            <button onClick={() => setActiveView('avanceCertificado')} className={`p-2 rounded-full ${activeView === 'avanceCertificado' ? 'text-blue-600' : 'text-slate-400'}`}><BarChart2 className="h-6 w-6" /></button>
           </>
         )}
       </nav>
