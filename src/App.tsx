@@ -68,6 +68,23 @@ export default function App() {
   const { user } = useAuth();
   const [activeView, setActiveView] = useState<ViewType>(user?.role_id === 8 ? 'clientePagos' : 'nio');
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('logicost_sidebar_collapsed') === 'true';
+    } catch {
+      return false;
+    }
+  });
+
+  const toggleSidebarCollapsed = () => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('logicost_sidebar_collapsed', String(next));
+      } catch {}
+      return next;
+    });
+  };
   const renderDashboard = () => (
         <DashBoardComponent></DashBoardComponent>
   )
@@ -129,9 +146,14 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-slate-50">
-      <Header onOpenSidebar={() => setSidebarOpen(true)} />
+      <Header
+        onOpenSidebar={() => setSidebarOpen(true)}
+        sidebarCollapsed={sidebarCollapsed}
+        onToggleCollapse={toggleSidebarCollapsed}
+      />
       <div className="flex h-[calc(100vh-4rem)]">
-        <aside className="hidden md:flex w-72 flex-col border-r bg-white p-4 gap-2">
+        {!sidebarCollapsed && (
+          <aside className="hidden md:flex w-72 shrink-0 flex-col border-r bg-white p-4 gap-2 overflow-y-auto">
           {isCliente ? (
             <>
 {/*               <SidebarItem icon={Wallet} label="Pagos Clientes" active={activeView === 'clientePagos'} onClick={() => setActiveView('clientePagos')} />
@@ -171,7 +193,8 @@ export default function App() {
               )}
             </>
           )}
-        </aside>
+          </aside>
+        )}
 
         {sidebarOpen && (
           <div className="fixed inset-0 z-40 bg-slate-900/40 backdrop-blur-sm md:hidden" onClick={() => setSidebarOpen(false)}>
@@ -223,8 +246,8 @@ export default function App() {
           </div>
         )}
 
-        <main className="flex-1 overflow-y-auto p-4 pb-20 md:p-8">
-          <div className="mx-auto max-w-7xl">
+        <main className={`flex-1 min-w-0 overflow-y-auto p-4 pb-20 ${sidebarCollapsed || activeView === 'planning' ? 'md:p-5' : 'md:p-8'}`}>
+          <div className={`mx-auto ${sidebarCollapsed || activeView === 'planning' ? 'max-w-full' : 'max-w-7xl'}`}>
             {renderCurrentView()}
           </div>
         </main>

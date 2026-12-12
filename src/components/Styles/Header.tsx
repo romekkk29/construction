@@ -5,11 +5,22 @@ import {
   Bell, 
   LogOut, 
   User as UserIcon,
-  ChevronDown
+  ChevronDown,
+  PanelLeftClose,
+  PanelLeftOpen
 } from 'lucide-react';
 import { useAuth } from './../Login/ProtectedRoute'; // Ajusta la ruta
 
-const Header = ({ onOpenSidebar }: { onOpenSidebar: () => void, user?: any }) => {
+const Header = ({
+  onOpenSidebar,
+  sidebarCollapsed = false,
+  onToggleCollapse,
+}: {
+  onOpenSidebar: () => void;
+  sidebarCollapsed?: boolean;
+  onToggleCollapse?: () => void;
+  user?: any;
+}) => {
   const [isMenuOpen, setIsMenuOpen] = useState(false);
     const { user } = useAuth(); 
   const handleLogout = () => {
@@ -24,6 +35,19 @@ const Header = ({ onOpenSidebar }: { onOpenSidebar: () => void, user?: any }) =>
         <button onClick={onOpenSidebar} className="p-2 hover:bg-slate-100 rounded-lg md:hidden">
           <Menu className="h-6 w-6" />
         </button>
+        {onToggleCollapse && (
+          <button
+            onClick={onToggleCollapse}
+            title={sidebarCollapsed ? 'Mostrar menú de navegación' : 'Minimizar menú de navegación'}
+            className="hidden md:flex items-center justify-center p-2 text-slate-600 hover:bg-slate-100 hover:text-slate-900 rounded-lg transition-colors"
+          >
+            {sidebarCollapsed ? (
+              <PanelLeftOpen className="h-5 w-5" />
+            ) : (
+              <PanelLeftClose className="h-5 w-5" />
+            )}
+          </button>
+        )}
         <div className="flex items-center gap-2">
           <div className="bg-blue-600 p-2 rounded-lg">
             <Construction className="h-6 w-6 text-white" />
