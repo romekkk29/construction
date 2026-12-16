@@ -42,6 +42,8 @@ export default function NioComponent() {
     const [missingModal, setMissingModal] = useState<{ item: any; qty: string } | null>(null);
     const isReturnItem = (it: any) => !!it?.isReturn || it?.price_individual < 0;
     const [sendingMissing, setSendingMissing] = useState(false);
+    const [sendingItemIds, setSendingItemIds] = useState<number[]>([]);
+    const [sendingDefect, setSendingDefect] = useState(false);
 
     const [users, setUsers] = useState<User[]>([]);
     const [loading,setLoading]= useState<Boolean>(false);
@@ -75,6 +77,17 @@ export default function NioComponent() {
         alert("Sin permisos");
         return;
       }
+      if (item.status !== 3) {
+        alert("Este insumo no está en logística");
+        return;
+      }
+      if (!item.driverId) {
+        alert("Seleccioná un chofer");
+        return;
+      }
+      if (sendingItemIds.includes(item.id)) {
+        return;
+      }
 
       // 3. Preparación del mensaje de WhatsApp
       if (driver && driver.phone) {
@@ -100,6 +113,8 @@ export default function NioComponent() {
       }
 
       // 4. Actualización de estado local (Optimistic Update)
+      const previousStatus = item.status;
+      setSendingItemIds(prev => [...prev, item.id]);
       setNiosSupplier(prev => prev.map(it => {
         if (it.id === item.id) {
           return { ...it, status: 4, driver_date: new Date().toLocaleDateString() };
@@ -110,7 +125,7 @@ export default function NioComponent() {
       // 5. Llamada a la API
       try {
         const payload = {
-          niosDriver: item,
+          niosDriver: { ...item, id: item.sell_id, nios_supplies_id: item.id },
           user: user.id
         };
         const everySup=niosSupplier.filter(el=>el.niosId===item.niosId && el.id!==item.id && el.status<4)
@@ -120,10 +135,18 @@ export default function NioComponent() {
           setRefreshCount(prev => prev + 1);
 
           }
-          
+
         // El refresh sucede después de la redirección y el guardado
       } catch (err) {
+        setNiosSupplier(prev => prev.map(it => {
+          if (it.id === item.id) {
+            return { ...it, status: previousStatus };
+          }
+          return it;
+        }));
         alert(err.message || 'Error al procesar la solicitud');
+      } finally {
+        setSendingItemIds(prev => prev.filter(id => id !== item.id));
       }
     };
     const handleRefres=()=>{
@@ -222,6 +245,13 @@ export default function NioComponent() {
         alert("sin permisos")
         return
       }
+      if(item.status !== 2){
+        alert("Este insumo ya fue enviado a logística")
+        return
+      }
+      if(sendingItemIds.includes(item.id)){
+        return
+      }
       if(!item.oc_number || !item.supplier || !item.price_individual){
         alert("Faltan datos para completar esta compra")
         return
@@ -246,6 +276,8 @@ export default function NioComponent() {
         account_id:item.accountId,
         niosSupply:payload
       }
+      const previousStatus = item.status;
+      setSendingItemIds(prev => [...prev, item.id]);
       setNiosSupplier(prev => prev.map(it => {
         if (it.id === item.id) {
           return { ...it, status: 3, creation_date:new Date().toLocaleDateString()};
@@ -262,8 +294,16 @@ export default function NioComponent() {
            }
           
       } catch (err: any) {
+          setNiosSupplier(prev => prev.map(it => {
+            if (it.id === item.id) {
+              return { ...it, status: previousStatus };
+            }
+            return it;
+          }));
           alert(err.message || 'Error');
-      }      
+      } finally {
+          setSendingItemIds(prev => prev.filter(id => id !== item.id));
+      }
 
 
     }
@@ -842,9 +882,9 @@ export default function NioComponent() {
                                       {
                                         item.status===2?
                                       <div className="flex flex-col gap-1">
-                                      <button onClick={()=>handleGoLogic(item)} className="w-full bg-blue-600 hover:bg-blue-700 text-white rounded-lg py-1.5 px-1 transition-all flex flex-col items-center justify-center shadow-sm active:scale-95">
-                                        <span className="text-[10px] font-bold tracking-tight">Guardar y pasar</span>
-                                        <span className="text-[10px] font-bold tracking-tight">a Logística</span>
+                                      <button onClick={()=>handleGoLogic(item)} disabled={sendingItemIds.includes(item.id)} className="w-full bg-blue-600 hover:bg-blue-700 text-white rounded-lg py-1.5 px-1 transition-all flex flex-col items-center justify-center shadow-sm active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-blue-600">
+                                        <span className="text-[10px] font-bold tracking-tight">{sendingItemIds.includes(item.id) ? 'Enviando...' : 'Guardar y pasar'}</span>
+                                        {!sendingItemIds.includes(item.id) && <span className="text-[10px] font-bold tracking-tight">a Logística</span>}
                                       </button>
                                       <button onClick={()=>handleDeleteSupplier(item)} className="w-full flex items-center justify-center gap-1 text-[10px] text-red-500 hover:text-red-700 hover:bg-red-50 rounded-lg py-1 transition-all">
                                         <Trash2 size={11}/><span>Eliminar insumo</span>
@@ -984,9 +1024,9 @@ export default function NioComponent() {
                                       {
                                         item.status===2?
                                       
-                                      <button onClick={()=>handleGoLogic(item)} className="w-full bg-blue-600 hover:bg-blue-700 text-white rounded-lg py-1.5 px-1 transition-all flex flex-col items-center justify-center shadow-sm active:scale-95">
-                                        <span className="text-[10px] font-bold tracking-tight">Guardar y pasar</span>
-                                        <span className="text-[10px] font-bold tracking-tight">a Logística</span>
+                                      <button onClick={()=>handleGoLogic(item)} disabled={sendingItemIds.includes(item.id)} className="w-full bg-blue-600 hover:bg-blue-700 text-white rounded-lg py-1.5 px-1 transition-all flex flex-col items-center justify-center shadow-sm active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-blue-600">
+                                        <span className="text-[10px] font-bold tracking-tight">{sendingItemIds.includes(item.id) ? 'Enviando...' : 'Guardar y pasar'}</span>
+                                        {!sendingItemIds.includes(item.id) && <span className="text-[10px] font-bold tracking-tight">a Logística</span>}
                                       </button>
                                         : item.status===3?
                                         <p className="text-[12px] leading-tight font-medium text-emerald-700 break-words bg-emerald-50 p-1.5 rounded border border-emerald-100">
@@ -1030,16 +1070,16 @@ export default function NioComponent() {
                                             }
                                           </select>
 
-                                          <button 
+                                          <button
                                             onClick={() => handleSentDriver(item)}
-                                            disabled={!item.driverId}
+                                            disabled={!item.driverId || sendingItemIds.includes(item.id)}
                                             className={`px-3 py-2 rounded-lg text-white text-[10px] font-bold transition-all flex items-center justify-center shadow-sm active:scale-95 ${
-                                              item.driverId 
-                                                ? 'bg-emerald-600 hover:bg-emerald-700 cursor-pointer' 
+                                              item.driverId && !sendingItemIds.includes(item.id)
+                                                ? 'bg-emerald-600 hover:bg-emerald-700 cursor-pointer'
                                                 : 'bg-slate-300 cursor-not-allowed'
                                             }`}
                                           >
-                                            Pasar a Tránsito
+                                            {sendingItemIds.includes(item.id) ? 'Enviando...' : 'Pasar a Tránsito'}
                                           </button>
                                         </>
                                       ) : item.status > 3 ? (
@@ -1162,9 +1202,9 @@ export default function NioComponent() {
                                       {
                                         item.status===2?
                                       
-                                      <button onClick={()=>handleGoLogic(item)} className="w-full bg-blue-600 hover:bg-blue-700 text-white rounded-lg py-1.5 px-1 transition-all flex flex-col items-center justify-center shadow-sm active:scale-95">
-                                        <span className="text-[10px] font-bold tracking-tight">Guardar y pasar</span>
-                                        <span className="text-[10px] font-bold tracking-tight">a Logística</span>
+                                      <button onClick={()=>handleGoLogic(item)} disabled={sendingItemIds.includes(item.id)} className="w-full bg-blue-600 hover:bg-blue-700 text-white rounded-lg py-1.5 px-1 transition-all flex flex-col items-center justify-center shadow-sm active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-blue-600">
+                                        <span className="text-[10px] font-bold tracking-tight">{sendingItemIds.includes(item.id) ? 'Enviando...' : 'Guardar y pasar'}</span>
+                                        {!sendingItemIds.includes(item.id) && <span className="text-[10px] font-bold tracking-tight">a Logística</span>}
                                       </button>
                                         : item.status===3?
                                         <p className="text-[12px] leading-tight font-medium text-emerald-700 break-words bg-emerald-50 p-1.5 rounded border border-emerald-100">
@@ -1209,16 +1249,16 @@ export default function NioComponent() {
                                             }
                                           </select>
 
-                                          <button 
+                                          <button
                                             onClick={() => handleSentDriver(item)}
-                                            disabled={!item.driverId}
+                                            disabled={!item.driverId || sendingItemIds.includes(item.id)}
                                             className={`px-3 py-2 rounded-lg text-white text-[10px] font-bold transition-all flex items-center justify-center shadow-sm active:scale-95 ${
-                                              item.driverId 
-                                                ? 'bg-emerald-600 hover:bg-emerald-700 cursor-pointer' 
+                                              item.driverId && !sendingItemIds.includes(item.id)
+                                                ? 'bg-emerald-600 hover:bg-emerald-700 cursor-pointer'
                                                 : 'bg-slate-300 cursor-not-allowed'
                                             }`}
                                           >
-                                            Pasar a Tránsito
+                                            {sendingItemIds.includes(item.id) ? 'Enviando...' : 'Pasar a Tránsito'}
                                           </button>
                                         </>
                                       ) : item.status > 3 ? (
@@ -1479,19 +1519,27 @@ export default function NioComponent() {
       }
   };
   const handleUpdateNio = async (nio) => {
+    if (loading) return;
+    setLoading(true);
     let p={
       id:nio.id,
       nioSuppliers:nio.items,
       need_date:nio.needDate,
       idsDelete:nio.idsDelete
     }
-    const res = await apiClient.nios.updateN(p);
-    setIsProjectModalOpen(false);
-    setNioToEdit(null);
-    setRefreshCount(prev => prev + 1);
-
+    try {
+      const res = await apiClient.nios.updateN(p);
+      setIsProjectModalOpen(false);
+      setNioToEdit(null);
+      setRefreshCount(prev => prev + 1);
+    } catch (err: any) {
+      alert(err.message || 'Error');
+    } finally {
+      setLoading(false);
+    }
   };
   const handleConfirmDefect = async (data) => {
+    if (sendingDefect) return;
     const p={
     nios_id:seletecItemDefect.niosId,
     user_id:user.id,
@@ -1502,10 +1550,21 @@ export default function NioComponent() {
     quantity_less:data.missing,
     detail:data.reason
     }
-    const nioD = await apiClient.nios.nios_defect(p);
-     setIsDefectNio(false)
-    setSelecItemDefect(null)
-    setRefreshCount(prev => prev + 1);
+    setSendingDefect(true);
+    try {
+      const nioD = await apiClient.nios.nios_defect(p);
+      if (nioD?.message) {
+        alert(nioD.message);
+        return;
+      }
+      setIsDefectNio(false)
+      setSelecItemDefect(null)
+      setRefreshCount(prev => prev + 1);
+    } catch (err: any) {
+      alert(err.message || 'Error');
+    } finally {
+      setSendingDefect(false);
+    }
   };
   const handleDeleteNio = async (id: string) => {
       setLoading(true)
@@ -1566,7 +1625,20 @@ export default function NioComponent() {
           }
 
           // Retornamos el item con toda su trazabilidad unificada
-          return hasSell ? { ...item, ...hasSell, ...driverInfo } : item;
+          // OJO: item.id debe seguir siendo el id de nios_supplies; el id del sell va en sell_id
+          return hasSell
+            ? {
+                ...item,
+                sell_id: hasSell.id,
+                nios_supplies_id: item.id,
+                oc_number: hasSell.oc_number,
+                supplier: hasSell.supplier,
+                price_individual: hasSell.price_individual,
+                price_total: hasSell.price_total,
+                creation_date: hasSell.creation_date,
+                ...driverInfo
+              }
+            : item;
         });
 
         // 3. Control de Unicidad para las NIOs (Cabeceras)
@@ -1677,7 +1749,7 @@ export default function NioComponent() {
                       handleConfirmDefect(data)
                   }}
                   itemName={" La NIO "}
-                  loading={loading}
+                  loading={sendingDefect}
                   ></NioDefectiveModal> 
                   <Modal
                     isOpen={!!missingModal}

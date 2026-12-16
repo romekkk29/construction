@@ -16,6 +16,7 @@ type NioDefectiveModalProps = {
   cantidadEsperada: number;
   onSubmit: (data: NioReport) => void;
   nioId?: string | number;
+  loading?: boolean;
 };
 
 export default function NioDefectiveModal({
@@ -23,7 +24,8 @@ export default function NioDefectiveModal({
   onClose,
   cantidadEsperada,
   onSubmit,
-  nioId
+  nioId,
+  loading
 }: NioDefectiveModalProps) {
 
   const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
@@ -115,9 +117,10 @@ export default function NioDefectiveModal({
         {/* SUBMIT */}
         <button
           type="submit"
-          className="w-full bg-red-600 text-white py-4 rounded-2xl font-bold flex items-center justify-center gap-2 hover:bg-red-700 active:scale-[0.98]"
+          disabled={loading}
+          className="w-full bg-red-600 text-white py-4 rounded-2xl font-bold flex items-center justify-center gap-2 hover:bg-red-700 active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed"
         >
-          <Send className="h-5 w-5" /> Registrar Falla
+          <Send className="h-5 w-5" /> {loading ? 'Registrando...' : 'Registrar Falla'}
         </button>
 
         <button 
