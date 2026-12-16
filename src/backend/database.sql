@@ -84,6 +84,10 @@ CREATE TABLE IF NOT EXISTS cost_accounts (
     detail TEXT,
     budgeted NUMERIC(15, 2) DEFAULT 0,
     spent NUMERIC(15, 2) DEFAULT 0,
+    -- Jerarquía: NULL = cuenta padre (raíz); hijas referencian a su padre
+    parent_id INTEGER REFERENCES cost_accounts(id),
+    -- Código jerárquico autogenerado por el sistema (ej: 1, 1.1, 1.1.2)
+    hierarchy_code TEXT,
     is_enable BOOLEAN DEFAULT TRUE 
 );
 
@@ -457,3 +461,79 @@ CREATE INDEX IF NOT EXISTS idx_planning_links_project ON planning_links(project_
 CREATE INDEX IF NOT EXISTS idx_planning_task_assignees_task ON planning_task_assignees(task_id);
 CREATE UNIQUE INDEX IF NOT EXISTS uq_planning_task_personnel ON planning_task_assignees(task_id, personnel_id) WHERE personnel_id IS NOT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS uq_planning_task_user ON planning_task_assignees(task_id, user_id) WHERE user_id IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS planning_task_attendance (
+    id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    task_id INTEGER NOT NULL REFERENCES planning_tasks(id) ON DELETE CASCADE,
+    personnel_id INTEGER REFERENCES planning_personnel(id) ON DELETE CASCADE,
+    user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+    work_date DATE NOT NULL,
+    percentage NUMERIC(5, 2) NOT NULL DEFAULT 100 CHECK (percentage >= 0 AND percentage <= 100),
+    notes TEXT,
+    updated_by INTEGER REFERENCES users(id),
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT chk_planning_attendance_one CHECK (
+        (personnel_id IS NOT NULL AND user_id IS NULL) OR
+        (personnel_id IS NULL AND user_id IS NOT NULL)
+    )
+);
+
+CREATE INDEX IF NOT EXISTS idx_planning_attendance_task ON planning_task_attendance(task_id);
+CREATE INDEX IF NOT EXISTS idx_planning_attendance_date ON planning_task_attendance(work_date);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_planning_attendance_personnel_date
+    ON planning_task_attendance(task_id, personnel_id, work_date) WHERE personnel_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_planning_attendance_user_date
+    ON planning_task_attendance(task_id, user_id, work_date) WHERE user_id IS NOT NULL;
+
+-- =============================================
+-- Jerarquía de cuentas de costo
+-- =============================================
+ALTER TABLE IF EXISTS cost_accounts ADD COLUMN IF NOT EXISTS parent_id INTEGER REFERENCES cost_accounts(id);
+ALTER TABLE IF EXISTS cost_accounts ADD COLUMN IF NOT EXISTS hierarchy_code TEXT;
+CREATE INDEX IF NOT EXISTS idx_cost_accounts_parent ON cost_accounts(parent_id);
+
+-- Las cuentas existentes quedan como padres; se les asigna numeración 1..N por proyecto
+WITH numbered AS (
+    SELECT id, ROW_NUMBER() OVER (PARTITION BY project_id ORDER BY id) AS rn
+    FROM cost_accounts
+    WHERE parent_id IS NULL AND hierarchy_code IS NULL AND is_enable = TRUE
+)
+UPDATE cost_accounts c
+SET hierarchy_code = n.rn::text
+FROM numbered n
+WHERE c.id = n.id;
+-- =============================================
+-- Personal y Pagos (jornales de obra)
+-- =============================================
+CREATE TABLE IF NOT EXISTS personnel_payments (
+    id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    project_id INTEGER NOT NULL REFERENCES projects(id),
+    cost_account_id INTEGER REFERENCES cost_accounts(id),
+    amount NUMERIC(15, 2) NOT NULL DEFAULT 0,
+    paid_to TEXT,
+    detail TEXT,
+    payment_date DATE NOT NULL DEFAULT CURRENT_DATE,
+    created_by INTEGER REFERENCES users(id),
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    is_enable BOOLEAN DEFAULT TRUE
+);
+
+CREATE TABLE IF NOT EXISTS personnel_payment_items (
+    id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    payment_id INTEGER NOT NULL REFERENCES personnel_payments(id) ON DELETE CASCADE,
+    personnel_id INTEGER REFERENCES planning_personnel(id) ON DELETE CASCADE,
+    user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+    work_date DATE NOT NULL,
+    jornales NUMERIC(6, 3) NOT NULL DEFAULT 1 CHECK (jornales > 0 AND jornales <= 1),
+    is_enable BOOLEAN DEFAULT TRUE,
+    CONSTRAINT chk_payment_item_one CHECK (
+        (personnel_id IS NOT NULL AND user_id IS NULL) OR
+        (personnel_id IS NULL AND user_id IS NOT NULL)
+    )
+);
+
+CREATE INDEX IF NOT EXISTS idx_personnel_payments_project ON personnel_payments(project_id);
+CREATE INDEX IF NOT EXISTS idx_personnel_payments_account ON personnel_payments(cost_account_id);
+CREATE INDEX IF NOT EXISTS idx_personnel_payment_items_payment ON personnel_payment_items(payment_id);
+CREATE INDEX IF NOT EXISTS idx_personnel_payment_items_personnel ON personnel_payment_items(personnel_id);
+CREATE INDEX IF NOT EXISTS idx_personnel_payment_items_date ON personnel_payment_items(work_date);

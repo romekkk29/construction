@@ -2,6 +2,7 @@ import React, { useState, useEffect } from "react";
 import { apiClient } from "./../../api";
 import { useAuth } from "../Login/ProtectedRoute";
 import { Project, CostAccount } from "@/src/backend/types";
+import { sortCostAccounts, accountLabel } from "@/src/utils/costAccounts";
 import { History, ChevronLeft, ChevronRight } from "lucide-react";
 
 const PAGE_SIZE = 10;
@@ -166,8 +167,8 @@ export default function NioHistoryComponent() {
             disabled={!selectedProjectId || accounts.length === 0}
           >
             <option value="">Todas las cuentas</option>
-            {accounts.map(a => (
-              <option key={a.id} value={a.id}>{a.name ?? a.detail}{a.name && a.detail ? ` – ${a.detail}` : ''}</option>
+            {sortCostAccounts(accounts).map(a => (
+              <option key={a.id} value={a.id}>{accountLabel(a)}</option>
             ))}
           </select>
         </div>

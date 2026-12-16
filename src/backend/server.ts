@@ -411,6 +411,121 @@ app.put('/api/users/:id/projects', asyncHandler(async (req: any, res: any) => {
   }
   res.json({ message: 'Proyectos actualizados' });
 }));
+/* ---------- Helpers jerarquía de cuentas de costo ---------- */
+const mapCostAccount = (row: any) => ({
+  id: row.id,
+  projectId: row.project_id,
+  accountNumber: row.account_number,
+  name: row.name,
+  detail: row.detail,
+  budgeted: Number(row.budgeted),
+  spent: Number(row.spent),
+  parentId: row.parent_id ?? null,
+  hierarchyCode: row.hierarchy_code ?? null,
+  isEnable: row.is_enable
+});
+
+const getCostAccountById = async (id: number) => {
+  const { rows } = await pool.query('SELECT * FROM cost_accounts WHERE id = $1', [id]);
+  return rows[0] ?? null;
+};
+
+// Suma de presupuestos de las hijas directas de una cuenta (is_enable = TRUE)
+const childrenBudgetSum = async (parentId: number, excludeId: number | null = null): Promise<number> => {
+  const { rows } = await pool.query(
+    `SELECT COALESCE(SUM(budgeted), 0) AS total
+     FROM cost_accounts
+     WHERE parent_id = $1 AND is_enable = TRUE AND ($2::integer IS NULL OR id <> $2)`,
+    [parentId, excludeId]
+  );
+  return Number(rows[0].total);
+};
+
+// True si candidateId es descendiente de ancestorId (sube por la cadena de padres)
+const isCostAccountDescendant = async (ancestorId: number, candidateId: number): Promise<boolean> => {
+  let current: number | null = candidateId;
+  const seen = new Set<number>();
+  while (current != null && !seen.has(current)) {
+    if (current === ancestorId) return true;
+    seen.add(current);
+    const row = await getCostAccountById(current);
+    current = row?.parent_id ?? null;
+  }
+  return false;
+};
+
+// Próximo código jerárquico disponible: "N" para raíces, "padre.N" para hijas
+const nextHierarchyCode = async (projectId: number, parentId: number | null): Promise<string> => {
+  if (parentId == null) {
+    const { rows } = await pool.query(
+      `SELECT COALESCE(MAX(CAST(hierarchy_code AS INTEGER)), 0) + 1 AS next
+       FROM cost_accounts
+       WHERE project_id = $1 AND parent_id IS NULL AND hierarchy_code ~ '^[0-9]+$'`,
+      [projectId]
+    );
+    return String(rows[0].next);
+  }
+
+  let parent = await getCostAccountById(parentId);
+  if (parent && !parent.hierarchy_code) {
+    // Padre sin código (dato viejo): se le asigna primero su código de raíz
+    const code = await nextHierarchyCode(parent.project_id, null);
+    await pool.query('UPDATE cost_accounts SET hierarchy_code = $1 WHERE id = $2', [code, parent.id]);
+    parent = { ...parent, hierarchy_code: code };
+  }
+
+  const { rows } = await pool.query(
+    `SELECT hierarchy_code FROM cost_accounts
+     WHERE parent_id = $1 AND is_enable = TRUE AND hierarchy_code IS NOT NULL`,
+    [parentId]
+  );
+  let max = 0;
+  for (const row of rows) {
+    const last = parseInt(String(row.hierarchy_code).split('.').pop() ?? '0', 10);
+    if (!isNaN(last) && last > max) max = last;
+  }
+  return `${parent?.hierarchy_code ?? ''}.${max + 1}`;
+};
+
+// Renumera recursivamente las hijas de una cuenta según su nuevo código
+const rebuildSubtreeCodes = async (accountId: number, parentCode: string): Promise<void> => {
+  const { rows: children } = await pool.query(
+    `SELECT id, hierarchy_code FROM cost_accounts WHERE parent_id = $1 AND is_enable = TRUE`,
+    [accountId]
+  );
+  const lastSegment = (code: string | null) => {
+    const n = parseInt(String(code ?? '0').split('.').pop() ?? '0', 10);
+    return isNaN(n) ? 0 : n;
+  };
+  children.sort((a: any, b: any) => lastSegment(a.hierarchy_code) - lastSegment(b.hierarchy_code) || a.id - b.id);
+
+  let i = 0;
+  for (const child of children) {
+    const newCode = `${parentCode}.${++i}`;
+    if (child.hierarchy_code !== newCode) {
+      await pool.query('UPDATE cost_accounts SET hierarchy_code = $1 WHERE id = $2', [newCode, child.id]);
+    }
+    await rebuildSubtreeCodes(child.id, newCode);
+  }
+};
+
+// Valida que la suma de presupuestos de las hijas no supere el presupuesto del padre.
+// Devuelve un mensaje de error o null si está OK.
+const validateChildBudget = async (
+  parentId: number,
+  newBudget: number,
+  excludeId: number | null = null
+): Promise<string | null> => {
+  const parent = await getCostAccountById(parentId);
+  if (!parent || !parent.is_enable) return 'La cuenta padre seleccionada no existe';
+  const parentBudget = Number(parent.budgeted);
+  const siblingsSum = await childrenBudgetSum(parentId, excludeId);
+  if (siblingsSum + newBudget > parentBudget) {
+    return `El presupuesto de la cuenta padre ($${parentBudget.toLocaleString('es-AR')}) es menor que la suma de sus cuentas hijas ($${(siblingsSum + newBudget).toLocaleString('es-AR')})`;
+  }
+  return null;
+};
+
 app.get('/api/costaccounts', asyncHandler(async (req: any, res: any) => {
   // Capturamos el projectId de la URL (ej: ?projectId=10)
 const projectId = parseInt(req.query.projectId, 10);  
@@ -423,56 +538,117 @@ const projectId = parseInt(req.query.projectId, 10);
   // para que el .map no falle, o manejamos el caso individual.
   const dataArray = Array.isArray(rows) ? rows : (rows ? [rows] : []);
 
-  const results = dataArray.map((row: any) => ({
-    id: row.id,
-    projectId: row.project_id,
-    accountNumber: row.account_number,
-    name: row.name,
-    detail: row.detail,
-    budgeted: Number(row.budgeted),
-    spent: Number(row.spent),
-    isEnable: row.is_enable
-
-  }));
+  const results = dataArray.map(mapCostAccount);
   res.json(results);
 }));
 app.post('/api/costaccounts', asyncHandler(async (req: any, res: any) => {
   const costAccount: CostAccount[] = req.body;
   const dataArray = Array.isArray(costAccount) ? costAccount : (costAccount ? [costAccount] : []);
 
-  const results = dataArray.map((row: CostAccount) => ({
-    project_id: row.projectId,
-    name: row.name,
-    detail: row.detail,
-    budgeted: row.budgeted,
-    spent: row.spent
-  }));
+  const created: any[] = [];
+  for (const row of dataArray) {
+    const parentId = row.parentId != null && row.parentId !== ('' as any) ? Number(row.parentId) : null;
 
+    if (parentId != null) {
+      const parent = await getCostAccountById(parentId);
+      if (!parent || !parent.is_enable) {
+        return res.status(400).json({ message: 'La cuenta padre seleccionada no existe' });
+      }
+      if (Number(parent.project_id) !== Number(row.projectId)) {
+        return res.status(400).json({ message: 'La cuenta padre pertenece a otra obra' });
+      }
+      const budgetError = await validateChildBudget(parentId, Number(row.budgeted ?? 0));
+      if (budgetError) {
+        return res.status(400).json({ message: budgetError });
+      }
+    }
 
-  const created = await pgQuery('cost_accounts', 'INSERT_MANY', results);
-  res.status(201).json(created);
+    const hierarchyCode = await nextHierarchyCode(Number(row.projectId), parentId);
+    const inserted = await pgQuery('cost_accounts', 'INSERT', {
+      project_id: row.projectId,
+      account_number: row.accountNumber ?? null,
+      name: row.name,
+      detail: row.detail,
+      budgeted: row.budgeted,
+      spent: row.spent ?? 0,
+      parent_id: parentId,
+      hierarchy_code: hierarchyCode
+    });
+    created.push(inserted);
+  }
+
+  res.status(201).json(created.map(mapCostAccount));
 }));
 
 app.put('/api/costaccounts/:id', asyncHandler(async (req: any, res: any) => {
-  const { id } = req.params;
+  const id = parseInt(req.params.id, 10);
   const costAccount: CostAccount = req.body;
 
-  const dbCost = {
+  const current = await getCostAccountById(id);
+  if (!current) {
+    return res.status(404).json({ message: 'Cuenta costo no encontrado' });
+  }
+
+  const parentId = costAccount.parentId != null && costAccount.parentId !== ('' as any)
+    ? Number(costAccount.parentId)
+    : null;
+  const newBudgeted = Number(costAccount.budgeted ?? 0);
+
+  if (parentId != null) {
+    if (parentId === id) {
+      return res.status(400).json({ message: 'La cuenta no puede ser hija de sí misma' });
+    }
+    const parent = await getCostAccountById(parentId);
+    if (!parent || !parent.is_enable) {
+      return res.status(400).json({ message: 'La cuenta padre seleccionada no existe' });
+    }
+    if (Number(parent.project_id) !== Number(current.project_id)) {
+      return res.status(400).json({ message: 'La cuenta padre pertenece a otra obra' });
+    }
+    if (await isCostAccountDescendant(id, parentId)) {
+      return res.status(400).json({ message: 'No se puede asignar como padre una subcuenta de esta cuenta' });
+    }
+    const budgetError = await validateChildBudget(parentId, newBudgeted, id);
+    if (budgetError) {
+      return res.status(400).json({ message: budgetError });
+    }
+  }
+
+  // Si tiene hijas, su presupuesto no puede quedar por debajo de la suma de ellas
+  const childrenSum = await childrenBudgetSum(id);
+  if (childrenSum > newBudgeted) {
+    return res.status(400).json({
+      message: `El presupuesto no puede ser menor que la suma de sus cuentas hijas ($${childrenSum.toLocaleString('es-AR')})`
+    });
+  }
+
+  const parentChanged = (current.parent_id ?? null) !== parentId;
+  let hierarchyCode = current.hierarchy_code;
+  if (parentChanged) {
+    hierarchyCode = await nextHierarchyCode(Number(current.project_id), parentId);
+  }
+
+  const result = await pgQuery('cost_accounts', 'UPDATE', {
     id,
     project_id: costAccount.projectId,
     name: costAccount.name,
     detail: costAccount.detail,
     budgeted: costAccount.budgeted,
+    parent_id: parentId,
+    hierarchy_code: hierarchyCode,
     is_enable: true
-  };
-
-  const result = await pgQuery('cost_accounts', 'UPDATE', dbCost);
+  });
 
   if (!result) {
     return res.status(404).json({ message: 'Cuenta costo no encontrado' });
   }
 
-  res.json(result);
+  // Si cambió de padre (o pasó a raíz), se renumeran sus descendientes
+  if (parentChanged) {
+    await rebuildSubtreeCodes(id, hierarchyCode);
+  }
+
+  res.json(mapCostAccount(result));
 }));
 app.get('/api/infla/:projectId', asyncHandler(async (req: any, res: any) => {
   const projectId = parseInt(req.params.projectId, 10);
@@ -503,7 +679,17 @@ app.put('/api/costaccounts/inflation-manual/:id', asyncHandler(async (req: any, 
   res.json(updated);
 }));
 app.delete('/api/costaccounts/:id', asyncHandler(async (req: any, res: any) => {
-  const { id } = req.params;
+  const id = parseInt(req.params.id, 10);
+
+  const { rows: childRows } = await pool.query(
+    `SELECT COUNT(*)::integer AS count FROM cost_accounts WHERE parent_id = $1 AND is_enable = TRUE`,
+    [id]
+  );
+  if (childRows[0].count > 0) {
+    return res.status(400).json({
+      message: 'No se puede eliminar: la cuenta tiene subcuentas. Eliminá o reasigná primero las cuentas hijas.'
+    });
+  }
 
   const result = await pgQuery('cost_accounts', 'UPDATE', {
     id,
@@ -2362,7 +2548,63 @@ const fetchAssigneesByTaskIds = async (taskIds: number[]): Promise<Map<number, a
   return map;
 };
 
-const mapPlanningTaskRow = (row: any, assignees: any[] = []) => ({
+const fetchAttendanceByTaskIds = async (taskIds: number[]): Promise<Map<number, any[]>> => {
+  const map = new Map<number, any[]>();
+  if (taskIds.length === 0) return map;
+  const res = await pool.query(`
+    SELECT id, task_id, personnel_id, user_id, work_date, percentage, notes
+    FROM planning_task_attendance
+    WHERE task_id = ANY($1::int[])
+    ORDER BY work_date ASC, id ASC
+  `, [taskIds]);
+
+  for (const row of res.rows) {
+    const list = map.get(row.task_id) || [];
+    list.push({
+      id: row.id,
+      taskId: row.task_id,
+      type: row.personnel_id ? 'personnel' : 'user',
+      personnelId: row.personnel_id || undefined,
+      userId: row.user_id || undefined,
+      workDate: formatDateOnly(row.work_date),
+      percentage: Number(row.percentage ?? 0),
+      notes: row.notes || undefined,
+    });
+    map.set(row.task_id, list);
+  }
+  return map;
+};
+
+const replaceTaskAttendance = async (
+  client: any,
+  taskId: number,
+  entries: any[],
+  updatedBy: number | null
+) => {
+  await client.query(`DELETE FROM planning_task_attendance WHERE task_id = $1`, [taskId]);
+  for (const e of entries) {
+    const pct = Math.min(100, Math.max(0, Number(e?.percentage ?? 0)));
+    const workDate = formatDateOnly(e?.workDate);
+    if (!workDate || pct <= 0) continue;
+    if (e.type === 'personnel' && e.personnelId) {
+      await client.query(`
+        INSERT INTO planning_task_attendance (task_id, personnel_id, work_date, percentage, notes, updated_by)
+        VALUES ($1, $2, $3, $4, $5, $6)
+        ON CONFLICT (task_id, personnel_id, work_date) WHERE personnel_id IS NOT NULL
+        DO UPDATE SET percentage = EXCLUDED.percentage, notes = EXCLUDED.notes, updated_by = EXCLUDED.updated_by, updated_at = NOW()
+      `, [taskId, Number(e.personnelId), workDate, pct, e.notes ? String(e.notes) : null, updatedBy]);
+    } else if (e.type === 'user' && e.userId) {
+      await client.query(`
+        INSERT INTO planning_task_attendance (task_id, user_id, work_date, percentage, notes, updated_by)
+        VALUES ($1, $2, $3, $4, $5, $6)
+        ON CONFLICT (task_id, user_id, work_date) WHERE user_id IS NOT NULL
+        DO UPDATE SET percentage = EXCLUDED.percentage, notes = EXCLUDED.notes, updated_by = EXCLUDED.updated_by, updated_at = NOW()
+      `, [taskId, Number(e.userId), workDate, pct, e.notes ? String(e.notes) : null, updatedBy]);
+    }
+  }
+};
+
+const mapPlanningTaskRow = (row: any, assignees: any[] = [], attendance: any[] = []) => ({
   id: row.id,
   projectId: row.project_id,
   parentId: row.parent_id ?? null,
@@ -2376,6 +2618,7 @@ const mapPlanningTaskRow = (row: any, assignees: any[] = []) => ({
   open: row.open !== false,
   sortOrder: Number(row.sort_order ?? 0),
   assignees,
+  attendance,
 });
 
 // --- Catálogo de Personal de obra ---
@@ -2450,6 +2693,7 @@ app.delete('/api/personnel/:id', asyncHandler(async (req: any, res: any) => {
   const id = parseInt(req.params.id, 10);
   await pool.query(`UPDATE planning_personnel SET is_enable = FALSE WHERE id = $1`, [id]);
   await pool.query(`DELETE FROM planning_task_assignees WHERE personnel_id = $1`, [id]);
+  await pool.query(`DELETE FROM planning_task_attendance WHERE personnel_id = $1`, [id]);
   res.json({ message: 'Personal eliminado' });
 }));
 
@@ -2465,7 +2709,10 @@ app.get('/api/planning/:projectId', asyncHandler(async (req: any, res: any) => {
   `, [projectId]);
 
   const taskIds = tasksRes.rows.map((r: any) => r.id);
-  const assigneesMap = await fetchAssigneesByTaskIds(taskIds);
+  const [assigneesMap, attendanceMap] = await Promise.all([
+    fetchAssigneesByTaskIds(taskIds),
+    fetchAttendanceByTaskIds(taskIds),
+  ]);
 
   const linksRes = await pool.query(`
     SELECT id, project_id, source_task_id, target_task_id, link_type
@@ -2475,7 +2722,9 @@ app.get('/api/planning/:projectId', asyncHandler(async (req: any, res: any) => {
   `, [projectId]);
 
   res.json({
-    tasks: tasksRes.rows.map((r: any) => mapPlanningTaskRow(r, assigneesMap.get(r.id) || [])),
+    tasks: tasksRes.rows.map((r: any) =>
+      mapPlanningTaskRow(r, assigneesMap.get(r.id) || [], attendanceMap.get(r.id) || [])
+    ),
     links: linksRes.rows.map((l: any) => ({
       id: l.id,
       projectId: l.project_id,
@@ -2503,6 +2752,7 @@ app.post('/api/planning/:projectId/tasks', asyncHandler(async (req: any, res: an
     open,
     sortOrder,
     assignees,
+    attendance,
   } = req.body;
 
   if (!text || !String(text).trim()) {
@@ -2563,9 +2813,18 @@ app.post('/api/planning/:projectId/tasks', asyncHandler(async (req: any, res: an
       }
     }
 
+    if (Array.isArray(attendance)) {
+      await replaceTaskAttendance(client, taskRow.id, attendance, authUser?.id ?? null);
+    }
+
     await client.query('COMMIT');
-    const assigneesMap = await fetchAssigneesByTaskIds([taskRow.id]);
-    res.status(201).json(mapPlanningTaskRow(taskRow, assigneesMap.get(taskRow.id) || []));
+    const [assigneesMap, attendanceMap] = await Promise.all([
+      fetchAssigneesByTaskIds([taskRow.id]),
+      fetchAttendanceByTaskIds([taskRow.id]),
+    ]);
+    res.status(201).json(
+      mapPlanningTaskRow(taskRow, assigneesMap.get(taskRow.id) || [], attendanceMap.get(taskRow.id) || [])
+    );
   } catch (err) {
     await client.query('ROLLBACK');
     throw err;
@@ -2591,6 +2850,7 @@ app.put('/api/planning/tasks/:id', asyncHandler(async (req: any, res: any) => {
     open,
     sortOrder,
     assignees,
+    attendance,
   } = req.body;
 
   const client = await pool.connect();
@@ -2646,9 +2906,18 @@ app.put('/api/planning/tasks/:id', asyncHandler(async (req: any, res: any) => {
       }
     }
 
+    if (Array.isArray(attendance)) {
+      await replaceTaskAttendance(client, id, attendance, authUser?.id ?? null);
+    }
+
     await client.query('COMMIT');
-    const assigneesMap = await fetchAssigneesByTaskIds([id]);
-    res.json(mapPlanningTaskRow(upd.rows[0], assigneesMap.get(id) || []));
+    const [assigneesMap, attendanceMap] = await Promise.all([
+      fetchAssigneesByTaskIds([id]),
+      fetchAttendanceByTaskIds([id]),
+    ]);
+    res.json(
+      mapPlanningTaskRow(upd.rows[0], assigneesMap.get(id) || [], attendanceMap.get(id) || [])
+    );
   } catch (err) {
     await client.query('ROLLBACK');
     throw err;
@@ -2662,6 +2931,27 @@ app.delete('/api/planning/tasks/:id', asyncHandler(async (req: any, res: any) =>
   if (!id) return res.status(400).json({ message: 'ID inválido' });
   await pool.query(`DELETE FROM planning_tasks WHERE id = $1`, [id]);
   res.json({ message: 'Actividad eliminada' });
+}));
+
+app.put('/api/planning/tasks/:id/attendance', asyncHandler(async (req: any, res: any) => {
+  const authUser = req.user as any;
+  const id = parseInt(req.params.id, 10);
+  if (!id) return res.status(400).json({ message: 'ID de actividad inválido' });
+  const entries = Array.isArray(req.body?.entries) ? req.body.entries : [];
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await replaceTaskAttendance(client, id, entries, authUser?.id ?? null);
+    await client.query('COMMIT');
+    const map = await fetchAttendanceByTaskIds([id]);
+    res.json(map.get(id) || []);
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
+  }
 }));
 
 app.post('/api/planning/:projectId/links', asyncHandler(async (req: any, res: any) => {
@@ -2701,6 +2991,329 @@ app.delete('/api/planning/links/:id', asyncHandler(async (req: any, res: any) =>
   if (!id) return res.status(400).json({ message: 'ID inválido' });
   await pool.query(`DELETE FROM planning_links WHERE id = $1`, [id]);
   res.json({ message: 'Dependencia eliminada' });
+}));
+
+/* ---------- PERSONAL Y PAGOS (JORNALES) ---------- */
+
+const PERSONNEL_PAYMENT_ROLES = [1, 2, 3, 4];
+const paymentItemKey = (personnelId: any, userId: any, workDate: string) =>
+  `${personnelId ? 'p' + personnelId : 'u' + userId}|${workDate}`;
+
+// Jornales trabajados por persona y día (suma de participación con tope 1/día)
+const fetchWorkedJornales = async (projectId: number) => {
+  return pool.query(`
+    SELECT a.personnel_id, a.user_id, a.work_date,
+           LEAST(100, SUM(a.percentage)) AS pct
+    FROM planning_task_attendance a
+    INNER JOIN planning_tasks t ON a.task_id = t.id AND t.is_enable = TRUE
+    WHERE t.project_id = $1
+    GROUP BY a.personnel_id, a.user_id, a.work_date
+  `, [projectId]);
+};
+
+// Jornales ya pagados por persona y día
+const fetchPaidJornales = async (projectId: number) => {
+  return pool.query(`
+    SELECT i.personnel_id, i.user_id, i.work_date, SUM(i.jornales) AS jornales
+    FROM personnel_payment_items i
+    INNER JOIN personnel_payments pp ON i.payment_id = pp.id AND pp.is_enable = TRUE
+    WHERE i.is_enable = TRUE AND pp.project_id = $1
+    GROUP BY i.personnel_id, i.user_id, i.work_date
+  `, [projectId]);
+};
+
+// Resumen de jornales por persona para una obra: trabajados, pagados y pendientes
+app.get('/api/personnel-jornales', asyncHandler(async (req: any, res: any) => {
+  const projectId = parseInt(String(req.query.projectId), 10);
+  if (!projectId) return res.status(400).json({ message: 'projectId inválido' });
+
+  const [workedRes, paidRes] = await Promise.all([
+    fetchWorkedJornales(projectId),
+    fetchPaidJornales(projectId),
+  ]);
+
+  const people = new Map<string, any>();
+  const getPerson = (personnelId: any, userId: any) => {
+    const key = personnelId ? `p:${personnelId}` : `u:${userId}`;
+    let p = people.get(key);
+    if (!p) {
+      p = {
+        key,
+        type: personnelId ? 'personnel' : 'user',
+        personnelId: personnelId ?? undefined,
+        userId: userId ?? undefined,
+        name: '',
+        roleTitle: '',
+        days: new Map<string, { worked: number; paid: number }>(),
+      };
+      people.set(key, p);
+    }
+    return p;
+  };
+
+  for (const r of workedRes.rows) {
+    const p = getPerson(r.personnel_id, r.user_id);
+    const d = formatDateOnly(r.work_date)!;
+    const day = p.days.get(d) || { worked: 0, paid: 0 };
+    day.worked += Number(r.pct) / 100;
+    p.days.set(d, day);
+  }
+  for (const r of paidRes.rows) {
+    const p = getPerson(r.personnel_id, r.user_id);
+    const d = formatDateOnly(r.work_date)!;
+    const day = p.days.get(d) || { worked: 0, paid: 0 };
+    day.paid += Number(r.jornales);
+    p.days.set(d, day);
+  }
+
+  // Todo el personal habilitado aparece en la lista, aunque aún no tenga jornales
+  const personnelRes = await pool.query(`
+    SELECT id, name, role_title FROM planning_personnel WHERE is_enable = TRUE ORDER BY name ASC
+  `);
+  for (const r of personnelRes.rows) {
+    const key = `p:${r.id}`;
+    const p = people.get(key) || {
+      key, type: 'personnel', personnelId: r.id, userId: undefined,
+      name: '', roleTitle: '', days: new Map(),
+    };
+    p.name = r.name;
+    p.roleTitle = r.role_title || '';
+    people.set(key, p);
+  }
+
+  const userIds = Array.from(people.values())
+    .filter((p: any) => p.type === 'user' && p.userId)
+    .map((p: any) => p.userId);
+  if (userIds.length) {
+    const usersRes = await pool.query(`
+      SELECT u.id, TRIM(CONCAT(u.name, ' ', COALESCE(u.last_name, ''))) AS name, r.name AS role
+      FROM users u LEFT JOIN roles r ON u.role_id = r.id
+      WHERE u.id = ANY($1::int[])
+    `, [userIds]);
+    for (const r of usersRes.rows) {
+      const p = people.get(`u:${r.id}`);
+      if (p) { p.name = r.name; p.roleTitle = r.role || ''; }
+    }
+  }
+
+  const result = Array.from(people.values())
+    .filter((p: any) => p.name)
+    .map((p: any) => {
+      const days = Array.from(p.days.entries())
+        .map(([workDate, d]: [string, any]) => ({ workDate, worked: d.worked, paid: d.paid }))
+        .sort((a, b) => a.workDate.localeCompare(b.workDate));
+      const totalWorked = days.reduce((s, d) => s + d.worked, 0);
+      const totalPaid = days.reduce((s, d) => s + d.paid, 0);
+      const totalPending = days.reduce((s, d) => s + Math.max(0, d.worked - d.paid), 0);
+      return {
+        key: p.key,
+        type: p.type,
+        personnelId: p.personnelId,
+        userId: p.userId,
+        name: p.name,
+        roleTitle: p.roleTitle,
+        days,
+        totalWorked,
+        totalPaid,
+        totalPending,
+      };
+    })
+    .sort((a, b) => a.name.localeCompare(b.name));
+
+  res.json(result);
+}));
+
+// Lista de pagos de personal con su detalle de jornales
+app.get('/api/personnel-payments', asyncHandler(async (req: any, res: any) => {
+  const projectId = req.query.projectId ? parseInt(String(req.query.projectId), 10) : null;
+
+  const payRes = await pool.query(`
+    SELECT pp.*, p.name AS project_name,
+           ca.name AS account_name, ca.detail AS account_detail, ca.hierarchy_code,
+           TRIM(CONCAT(u.name, ' ', COALESCE(u.last_name, ''))) AS created_by_name
+    FROM personnel_payments pp
+    LEFT JOIN projects p ON pp.project_id = p.id
+    LEFT JOIN cost_accounts ca ON pp.cost_account_id = ca.id
+    LEFT JOIN users u ON pp.created_by = u.id
+    WHERE pp.is_enable = TRUE
+      AND ($1::integer IS NULL OR pp.project_id = $1)
+    ORDER BY pp.payment_date DESC, pp.id DESC
+  `, [projectId]);
+
+  const ids = payRes.rows.map((r: any) => r.id);
+  const itemsByPayment = new Map<number, any[]>();
+  if (ids.length) {
+    const itemsRes = await pool.query(`
+      SELECT i.*, per.name AS personnel_name,
+             TRIM(CONCAT(u2.name, ' ', COALESCE(u2.last_name, ''))) AS user_name
+      FROM personnel_payment_items i
+      LEFT JOIN planning_personnel per ON i.personnel_id = per.id
+      LEFT JOIN users u2 ON i.user_id = u2.id
+      WHERE i.payment_id = ANY($1::int[]) AND i.is_enable = TRUE
+      ORDER BY i.work_date ASC, i.id ASC
+    `, [ids]);
+    for (const r of itemsRes.rows) {
+      const list = itemsByPayment.get(r.payment_id) || [];
+      list.push({
+        id: r.id,
+        type: r.personnel_id ? 'personnel' : 'user',
+        personnelId: r.personnel_id ?? undefined,
+        userId: r.user_id ?? undefined,
+        name: r.personnel_name || r.user_name || '',
+        workDate: formatDateOnly(r.work_date),
+        jornales: Number(r.jornales),
+      });
+      itemsByPayment.set(r.payment_id, list);
+    }
+  }
+
+  res.json(payRes.rows.map((r: any) => {
+    const items = itemsByPayment.get(r.id) || [];
+    return {
+      id: r.id,
+      projectId: r.project_id,
+      projectName: r.project_name || '',
+      costAccountId: r.cost_account_id,
+      costAccountName: r.account_name
+        ? `${r.hierarchy_code ? r.hierarchy_code + ' - ' : ''}${r.account_name} ${r.account_detail ?? ''}`.trim()
+        : (r.account_detail ?? ''),
+      amount: Number(r.amount),
+      paidTo: r.paid_to || '',
+      detail: r.detail || '',
+      paymentDate: formatDateOnly(r.payment_date),
+      createdBy: r.created_by,
+      createdByName: r.created_by_name || '',
+      createdAt: r.created_at,
+      items,
+      totalJornales: items.reduce((s: number, i: any) => s + i.jornales, 0),
+    };
+  }));
+}));
+
+// Registrar un pago: valida la obra/cuenta, descuenta jornales disponibles e imputa el monto
+app.post('/api/personnel-payments', asyncHandler(async (req: any, res: any) => {
+  const authUser = req.user as any;
+  if (!authUser || !PERSONNEL_PAYMENT_ROLES.includes(authUser.role_id)) {
+    return res.status(403).json({ message: 'Sin permisos' });
+  }
+
+  const projectId = parseInt(String(req.body?.projectId), 10);
+  const costAccountId = req.body?.costAccountId ? parseInt(String(req.body.costAccountId), 10) : null;
+  const amount = Math.round(Number(req.body?.amount) * 100) / 100;
+  const paidTo = req.body?.paidTo ? String(req.body.paidTo).trim() : null;
+  const detail = req.body?.detail ? String(req.body.detail).trim() : null;
+  const paymentDate = formatDateOnly(req.body?.paymentDate) || formatDateOnly(new Date());
+  const items = Array.isArray(req.body?.items) ? req.body.items : [];
+
+  if (!projectId) return res.status(400).json({ message: 'Debe seleccionar una obra' });
+  if (!costAccountId) return res.status(400).json({ message: 'Debe seleccionar una cuenta de costo' });
+  if (!Number.isFinite(amount) || amount <= 0) {
+    return res.status(400).json({ message: 'El monto debe ser mayor a 0' });
+  }
+
+  const accountCheck = await pool.query(
+    `SELECT id FROM cost_accounts WHERE id = $1 AND project_id = $2 AND is_enable = TRUE`,
+    [costAccountId, projectId]
+  );
+  if (accountCheck.rows.length === 0) {
+    return res.status(400).json({ message: 'La cuenta de costo no pertenece a la obra seleccionada' });
+  }
+
+  const [workedRes, paidRes] = await Promise.all([
+    fetchWorkedJornales(projectId),
+    fetchPaidJornales(projectId),
+  ]);
+
+  const remaining = new Map<string, number>();
+  for (const r of workedRes.rows) {
+    remaining.set(
+      paymentItemKey(r.personnel_id, r.user_id, formatDateOnly(r.work_date)),
+      Number(r.pct) / 100
+    );
+  }
+  for (const r of paidRes.rows) {
+    const k = paymentItemKey(r.personnel_id, r.user_id, formatDateOnly(r.work_date));
+    remaining.set(k, (remaining.get(k) ?? 0) - Number(r.jornales));
+  }
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const ins = await client.query(`
+      INSERT INTO personnel_payments (project_id, cost_account_id, amount, paid_to, detail, payment_date, created_by)
+      VALUES ($1, $2, $3, $4, $5, $6, $7)
+      RETURNING *
+    `, [projectId, costAccountId, amount, paidTo, detail, paymentDate, authUser?.id ?? null]);
+    const payment = ins.rows[0];
+
+    for (const it of items) {
+      const pid = it?.personnelId ? Number(it.personnelId) : null;
+      const uid = !pid && it?.userId ? Number(it.userId) : null;
+      const wd = formatDateOnly(it?.workDate);
+      let j = Number(it?.jornales);
+      if ((!pid && !uid) || !wd || !Number.isFinite(j) || j <= 0) continue;
+      const k = paymentItemKey(pid, uid, wd);
+      const avail = remaining.get(k) ?? 0;
+      // Tope: lo trabajado ese día menos lo ya pagado (máx. 1 jornal por día)
+      j = Math.min(1, j, Math.max(0, avail));
+      if (j <= 0) continue;
+      await client.query(`
+        INSERT INTO personnel_payment_items (payment_id, personnel_id, user_id, work_date, jornales)
+        VALUES ($1, $2, $3, $4, $5)
+      `, [payment.id, pid, uid, wd, Math.round(j * 1000) / 1000]);
+      remaining.set(k, avail - j);
+    }
+
+    await client.query(
+      `UPDATE cost_accounts SET spent = COALESCE(spent, 0) + $1 WHERE id = $2`,
+      [amount, costAccountId]
+    );
+
+    await client.query('COMMIT');
+    res.status(201).json({ id: payment.id });
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
+  }
+}));
+
+// Anular un pago: libera los jornales y revierte la imputación en la cuenta de costo
+app.delete('/api/personnel-payments/:id', asyncHandler(async (req: any, res: any) => {
+  const authUser = req.user as any;
+  if (!authUser || !PERSONNEL_PAYMENT_ROLES.includes(authUser.role_id)) {
+    return res.status(403).json({ message: 'Sin permisos' });
+  }
+  const id = parseInt(req.params.id, 10);
+  if (!id) return res.status(400).json({ message: 'ID inválido' });
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const upd = await client.query(
+      `UPDATE personnel_payments SET is_enable = FALSE WHERE id = $1 AND is_enable = TRUE RETURNING cost_account_id, amount`,
+      [id]
+    );
+    if (upd.rows.length === 0) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ message: 'Pago no encontrado' });
+    }
+    const { cost_account_id, amount } = upd.rows[0];
+    if (cost_account_id) {
+      await client.query(
+        `UPDATE cost_accounts SET spent = COALESCE(spent, 0) - $1 WHERE id = $2`,
+        [Number(amount), cost_account_id]
+      );
+    }
+    await client.query('COMMIT');
+    res.json({ message: 'Pago eliminado' });
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
+  }
 }));
 
 /* ---------- FRONTEND ---------- */

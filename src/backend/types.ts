@@ -49,6 +49,8 @@ export interface CostAccount {
   spent?: number;
   spentExpected?: number;
   accountNumber?: string;
+  parentId?: number | null;
+  hierarchyCode?: string;
   incidence?: number;
   isCreatedYet?:boolean;
   isEnable?:boolean;
@@ -190,7 +192,7 @@ export interface ClientPayment {
   createdAt?: string;
 }
 
-export type ViewType = 'dashboard' | 'projects' | 'supplies' | 'stock' | 'planning' | 'nio' | 'traceability' | 'pagosIntangibles' | 'nioDefect' | 'nioHistory' | 'traza' | 'users' | 'clientePagos' | 'clienteAvances' | 'clienteFacturas' | 'clientePresupuesto' | 'libroObra' | 'avanceCertificado';
+export type ViewType = 'dashboard' | 'projects' | 'supplies' | 'stock' | 'planning' | 'nio' | 'traceability' | 'pagosIntangibles' | 'nioDefect' | 'nioHistory' | 'traza' | 'users' | 'clientePagos' | 'clienteAvances' | 'clienteFacturas' | 'clientePresupuesto' | 'libroObra' | 'avanceCertificado' | 'personalPagos';
 
 export interface PlanningPersonnel {
   id: number;
@@ -210,6 +212,17 @@ export interface PlanningAssignee {
   roleTitle?: string;
 }
 
+export interface PlanningAttendanceEntry {
+  id?: number;
+  taskId?: number;
+  type: 'personnel' | 'user';
+  personnelId?: number;
+  userId?: number;
+  workDate: string;
+  percentage: number;
+  notes?: string;
+}
+
 export interface PlanningTask {
   id: number;
   projectId: number;
@@ -224,6 +237,7 @@ export interface PlanningTask {
   open: boolean;
   sortOrder: number;
   assignees: PlanningAssignee[];
+  attendance?: PlanningAttendanceEntry[];
 }
 
 export interface PlanningLink {
@@ -237,6 +251,52 @@ export interface PlanningLink {
 export interface PlanningData {
   tasks: PlanningTask[];
   links: PlanningLink[];
+}
+
+export interface PersonnelJornalDay {
+  workDate: string;
+  worked: number;
+  paid: number;
+}
+
+export interface PersonnelJornalesSummary {
+  key: string;
+  type: 'personnel' | 'user';
+  personnelId?: number;
+  userId?: number;
+  name: string;
+  roleTitle?: string;
+  days: PersonnelJornalDay[];
+  totalWorked: number;
+  totalPaid: number;
+  totalPending: number;
+}
+
+export interface PersonnelPaymentItem {
+  id?: number;
+  type: 'personnel' | 'user';
+  personnelId?: number;
+  userId?: number;
+  name?: string;
+  workDate: string;
+  jornales: number;
+}
+
+export interface PersonnelPayment {
+  id: number;
+  projectId: number;
+  projectName?: string;
+  costAccountId?: number | null;
+  costAccountName?: string;
+  amount: number;
+  paidTo?: string;
+  detail?: string;
+  paymentDate: string;
+  createdBy?: number;
+  createdByName?: string;
+  createdAt?: string;
+  items?: PersonnelPaymentItem[];
+  totalJornales?: number;
 }
 
 export type ConstructionBookFolder = 'ley' | 'pliegos' | 'orden' | 'nota';

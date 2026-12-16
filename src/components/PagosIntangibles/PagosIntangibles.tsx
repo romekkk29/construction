@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { Plus, X, CheckCircle, XCircle, Clock, CreditCard, Loader2 } from 'lucide-react';
 import { apiClient } from '../../api';
 import { Project, CostAccount } from '../../backend/types';
+import { sortCostAccounts, accountLabel } from '../../utils/costAccounts';
 import { useAuth } from '../Login/ProtectedRoute';
 
 type EstadoPago = 'pendiente' | 'aprobado' | 'no_aprobado';
@@ -466,9 +467,9 @@ export default function PagosIntangiblesComponent() {
                         ? 'Cargando cuentas...'
                         : 'Seleccionar cuenta...'}
                     </option>
-                    {costAccounts.map(c => (
+                    {sortCostAccounts(costAccounts).map(c => (
                       <option key={c.id} value={c.id}>
-                        {c.name + " - "+ c.detail}
+                        {accountLabel(c)}
                       </option>
                     ))}
                   </select>

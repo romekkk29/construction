@@ -6,7 +6,8 @@ import CostFormModal from "./CostFormModal"
 import InflaHistoryView from "./InflaHistoryView"
 import { Role, Project,User,CostAccount} from "@/src/backend/types";
 import { apiClient } from './../../api';
-import { TrendingUp,Plus, Pencil,X, Trash2,Loader2,BrainCircuit, Save,Edit3, Clock } from "lucide-react";
+import { TrendingUp,Plus, Pencil,X, Trash2,Loader2,BrainCircuit, Save,Edit3, Clock, ChevronRight, ChevronDown } from "lucide-react";
+import { buildAccountTreeRows, indexCostAccounts, subtreeSpent } from "@/src/utils/costAccounts";
 import ConfirmDeleteModal from "@/src/components/Styles/DeleteModal";
 import { extractBudgetData, extractSupplyData, FileData } from '@/src/services/geminiService';
 import * as XLSX from 'xlsx';
@@ -68,6 +69,21 @@ export default function ObraComponent() {
     const [users, setUsers] = useState<User[]>([]);
     const [loading,setLoading]= useState<Boolean>(false);
     const [accountSearchTerm, setAccountSearchTerm] = useState("");
+    const [collapsedAccounts, setCollapsedAccounts] = useState<Set<number>>(new Set());
+
+    const toggleAccountCollapse = (id: number) => {
+      setCollapsedAccounts(prev => {
+        const next = new Set(prev);
+        if (next.has(id)) next.delete(id); else next.add(id);
+        return next;
+      });
+    };
+
+    const refreshAccounts = async (projectId: number) => {
+      const accounts = await apiClient.costAccounts.list(projectId);
+      setProjects(prev => prev.map(p => (p.id === projectId ? { ...p, accounts } : p)));
+      setSelectedProject(prev => (prev && prev.id === projectId ? { ...prev, accounts } : prev));
+    };
 
     const handleSelectedProject= async (project: Project) => {
     
@@ -75,6 +91,7 @@ export default function ObraComponent() {
       const response = await apiClient.costAccounts.list(project.id);
       project.accounts=response
       console.log(response)
+      setCollapsedAccounts(new Set());
       setSelectedProject(project)
     } catch (err: any) {
       alert(err.message || 'Error al traer cuentas');
@@ -90,15 +107,11 @@ export default function ObraComponent() {
       setLoading(true)
       const response = await apiClient.costAccounts.create(payload);
       console.log(response)
-        const newAccounts = selectedProject.accounts.map(obj => ({
-        ...obj,
-        isCreatedYet: true
-        }));
-     setSelectedProject((prevState => ({...prevState, accounts:newAccounts})));
+      await refreshAccounts(selectedProject.id);
         setLoading(false)
     } catch (err: any) {
         setLoading(false)
-      console.log(err.message || 'Error al crear usuario');
+      alert(err.message || 'Error al crear cuentas');
     }
   };
   const handleCreateProject = async (project: Project) => {
@@ -126,29 +139,11 @@ export default function ObraComponent() {
     project.spent=0
     //toda la logica
     try {
-      const response = await apiClient.costAccounts.create([project]);
-      let newIdProject={...project,id:response[0].id}
-        console.log(newIdProject)
-        setProjects(prevProjects => 
-                        prevProjects.map(project => {
-                            // Si no es el proyecto que buscamos, lo devolvemos tal cual
-                            if (project.id !== selectedProject.id) {
-                                return project;
-                            }
-
-                            // Si es el proyecto, creamos una copia y filtramos sus cuentas
-                            return {
-                                ...project,
-                                accounts:  [...project.accounts,newIdProject]
-                               
-                            };
-                        })
-                    );      
-      setSelectedProject((prevState => ({...prevState, accounts:[...prevState.accounts,newIdProject]})));
-
+      await apiClient.costAccounts.create([project]);
+      await refreshAccounts(selectedProject.id);
       setIsCostAccountModalOpen(false);
     } catch (err: any) {
-      alert(err.message || 'Error al crear usuario');
+      alert(err.message || 'Error al crear cuenta');
     }
   };
     const handleUpdateProject = async (project: Project) => {
@@ -162,28 +157,14 @@ export default function ObraComponent() {
         setIsProjectModalOpen(false);
     };
     const handleUpdateCostAccount = async (costAccount: CostAccount) => {
-        //falta todo
-        const updated = await apiClient.costAccounts.update(costAccount);
-        console.log(costAccount)
-        console.log(updated)
-        setProjects(prevProjects => 
-                        prevProjects.map(project => {
-                            // Si no es el proyecto que buscamos, lo devolvemos tal cual
-                            if (project.id !== selectedProject.id) {
-                                return project;
-                            }
-
-                            // Si es el proyecto, creamos una copia y filtramos sus cuentas
-                            return {
-                                ...project,
-                                accounts: project.accounts?.map(p => (p.id === costAccount.id ? costAccount : p))
-                            };
-                        })
-                    );
-        console.log(selectedProject.accounts?.map(p => (p.id === costAccount.id ? updated : p)))
-        setSelectedProject((prevState => ({...prevState, accounts:prevState.accounts?.map(p => (p.id === costAccount.id ? costAccount : p))})));
-        setEditingCostAccount(null);
-        setIsCostAccountModalOpen(false);
+        try {
+            await apiClient.costAccounts.update(costAccount);
+            await refreshAccounts(selectedProject.id);
+            setEditingCostAccount(null);
+            setIsCostAccountModalOpen(false);
+        } catch (err: any) {
+            alert(err.message || 'Error al actualizar cuenta');
+        }
     };
     const handleDeleteProject = async (id: string) => {
         setLoading(true)
@@ -244,30 +225,15 @@ export default function ObraComponent() {
     };
     const handleDeleteCostAccount = async (id: string) => {
         setLoading(true)
-        const deleteResponse = await apiClient.costAccounts.delete(id);
-        if(deleteResponse.message){
-            setProjects(prevProjects => 
-                        prevProjects.map(project => {
-                            // Si no es el proyecto que buscamos, lo devolvemos tal cual
-                            if (project.id !== selectedProject.id) {
-                                return project;
-                            }
-
-                            // Si es el proyecto, creamos una copia y filtramos sus cuentas
-                            return {
-                                ...project,
-                                accounts: project.accounts?.filter(account => account.id !== id)
-                            };
-                        })
-                    );
-            setSelectedProject((prevState => ({...prevState, accounts:prevState.accounts?.filter(account => account.id !== id)})));
-        }
-        else{
-                alert("Error "+ deleteResponse)
+        try {
+            await apiClient.costAccounts.delete(id);
+            await refreshAccounts(selectedProject.id);
+            setIsCostAccountDeleteModalOpen(false)
+            setSelectedCostAccount(null)
+        } catch (err: any) {
+            alert(err.message || 'Error al eliminar cuenta');
         }
         setLoading(false)
-        setIsCostAccountDeleteModalOpen(false)
-        setSelectedCostAccount(null)
     };
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -422,6 +388,7 @@ export default function ObraComponent() {
                         }}
                         mode={editingCostAccount ? "edit" : "create"}
                         initialData={editingCostAccount ?? undefined}
+                        accounts={selectedProject?.accounts ?? []}
                         onSubmit={editingCostAccount ? handleUpdateCostAccount : handleCreateCostAccount}                
                 ></CostFormModal>
                 {/* Global Overlay for AI Processing */}
@@ -471,7 +438,8 @@ export default function ObraComponent() {
                         {projects.map((project) => {
                             // Calculamos los totales una sola vez por proyecto para mayor claridad
                             const totalSpent = project.accounts?.reduce((sum, a) => sum + Math.max(0, a.spent), 0) ?? 0;
-                            const totalBudget = project.accounts?.reduce((sum, a) => sum + (a.budgeted || 0), 0) ?? 0;
+                            // Solo cuentas raíz: el presupuesto de las hijas está contenido en el del padre
+                            const totalBudget = project.accounts?.filter(a => a.parentId == null).reduce((sum, a) => sum + (a.budgeted || 0), 0) ?? 0;
                             
                             // Calculamos el porcentaje. Si el presupuesto es 0, evitamos división por cero.
                             const percentage = totalBudget > 0 ? (totalSpent / totalBudget) * 100 : 0;
@@ -784,7 +752,7 @@ export default function ObraComponent() {
                                 <div className="grid grid-cols-1 md:grid-cols-4 gap-6 mb-8">
                                     <div className="bg-blue-600 p-6 rounded-2xl text-white shadow-lg shadow-blue-100">
                                         <p className="text-blue-100 text-sm font-medium">Presupuesto Total</p>
-                                        <p className="text-2xl font-bold">${selectedProject.accounts?.reduce((s, a) => s + a.budgeted, 0).toLocaleString() ?? "0"}</p>
+                                        <p className="text-2xl font-bold">${selectedProject.accounts?.filter(a => a.parentId == null).reduce((s, a) => s + a.budgeted, 0).toLocaleString() ?? "0"}</p>
                                     </div>
                                     <div className="bg-white p-6 rounded-2xl border border-slate-100 shadow-sm">
                                         <p className="text-slate-500 text-sm">Consumido</p>
@@ -793,7 +761,7 @@ export default function ObraComponent() {
                                     <div className="bg-white p-6 rounded-2xl border border-slate-100 shadow-sm">
                                         <p className="text-slate-500 text-sm">Saldo Restante</p>
                                         <p className="text-2xl font-bold text-emerald-500">
-                                            ${((selectedProject.accounts?.reduce((s, a) => s + a.budgeted, 0)??0) - (selectedProject.accounts?.reduce((s, a) => s + Math.max(0, a.spent), 0)??0)).toLocaleString()}
+                                            ${((selectedProject.accounts?.filter(a => a.parentId == null).reduce((s, a) => s + a.budgeted, 0)??0) - (selectedProject.accounts?.reduce((s, a) => s + Math.max(0, a.spent), 0)??0)).toLocaleString()}
                                         </p>
                                     </div>
                                     <div className="bg-slate-800 p-6 rounded-2xl text-white shadow-lg shadow-slate-200">
@@ -829,29 +797,66 @@ export default function ObraComponent() {
                                                 </thead>
                                                 <tbody className="divide-y">
                                                     {(() => {
-                                                        const totalBudget = selectedProject.accounts?.reduce((sum, acc) => sum + acc.budgeted, 0) ?? 0;
-                                                        const searchLower = accountSearchTerm.toLowerCase();
-                                        return selectedProject.accounts?.filter(acc =>
-                                            acc.name?.toLowerCase().includes(searchLower) ||
-                                            acc.detail?.toLowerCase().includes(searchLower)
-                                        ).sort((a, b) =>
-                                            (a.name ?? '').localeCompare(b.name ?? '', undefined, { numeric: true, sensitivity: 'base' })
-                                        ).map(acc => {
+                                                        const accounts = selectedProject.accounts ?? [];
+                                                        const accIndex = indexCostAccounts(accounts);
+                                                        const totalBudget = accounts
+                                                            .filter(a => a.parentId == null)
+                                                            .reduce((sum, acc) => sum + acc.budgeted, 0);
+                                                        const searchLower = accountSearchTerm.toLowerCase().trim();
+                                        const rows = buildAccountTreeRows(
+                                            accounts,
+                                            collapsedAccounts,
+                                            searchLower
+                                                ? (acc) =>
+                                                    acc.name?.toLowerCase().includes(searchLower) ||
+                                                    acc.detail?.toLowerCase().includes(searchLower) ||
+                                                    acc.hierarchyCode?.toLowerCase().includes(searchLower)
+                                                : undefined
+                                        );
+                                        return rows.map(({ account: acc, depth, hasChildren }) => {
                                                             const incidence = (totalBudget > 0 ? (acc.budgeted / totalBudget) * 100 : 0);
                                                             const isCreated = acc.isCreatedYet !== false;
+                                                            // Gastado propio + el de todas las subcuentas
+                                                            const spentTotal = subtreeSpent(accIndex, acc.id);
+                                                            const saldo = acc.budgeted - spentTotal;
 
                                                             return (
                                                                 <tr key={acc.id} className="hover:bg-slate-50 transition-colors">
-                                                                    <td className="px-6 py-4 font-medium text-slate-800">{acc.name}</td>
+                                                                    <td className="px-6 py-4 font-medium text-slate-800">
+                                                                        <div className="flex items-center gap-1.5" style={{ paddingLeft: `${depth * 1.5}rem` }}>
+                                                                            {hasChildren ? (
+                                                                                <button
+                                                                                    type="button"
+                                                                                    onClick={() => toggleAccountCollapse(acc.id)}
+                                                                                    className="p-0.5 rounded text-slate-400 hover:bg-slate-200 hover:text-slate-700 transition-colors"
+                                                                                    title={collapsedAccounts.has(acc.id) ? "Expandir" : "Colapsar"}
+                                                                                >
+                                                                                    {collapsedAccounts.has(acc.id)
+                                                                                        ? <ChevronRight className="h-4 w-4" />
+                                                                                        : <ChevronDown className="h-4 w-4" />}
+                                                                                </button>
+                                                                            ) : (
+                                                                                <span className="w-5" />
+                                                                            )}
+                                                                            {acc.hierarchyCode && (
+                                                                                <span className="font-mono text-xs bg-slate-100 text-slate-500 px-1.5 py-0.5 rounded shrink-0">
+                                                                                    {acc.hierarchyCode}
+                                                                                </span>
+                                                                            )}
+                                                                            <span>{acc.name}</span>
+                                                                        </div>
+                                                                    </td>
                                                                     <td className="px-6 py-4 text-slate-600 text-sm">{acc.detail}</td>
                                                                     <td className="px-6 py-4 text-slate-800">${acc.budgeted.toLocaleString()}</td>
-                                                                    <td className="px-6 py-4 text-red-600 font-medium">${acc.spent.toLocaleString()}</td>
+                                                                    <td className="px-6 py-4 text-red-600 font-medium" title={hasChildren ? "Incluye el gastado de las subcuentas" : undefined}>
+                                                                        ${spentTotal.toLocaleString()}
+                                                                    </td>
                                                                             <td className={`px-6 py-4 font-bold ${
-                                                                            (acc.budgeted - acc.spent) < 0 
+                                                                            saldo < 0 
                                                                                 ? 'text-orange-600' 
                                                                                 : 'text-emerald-600'
                                                                             }`}>
-                                                                            ${(acc.budgeted - acc.spent).toLocaleString()}
+                                                                            ${saldo.toLocaleString()}
                                                                             </td> 
                                                                             <td className="px-6 py-4 text-right">
                                                                         <span className={`px-3 py-1 rounded-full text-xs font-bold ${acc.incidence !== undefined ? 'bg-purple-50 text-purple-700' : 'bg-blue-50 text-blue-700'}`}>

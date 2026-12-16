@@ -1,8 +1,9 @@
 import React, { useState, useEffect } from "react";
-import { ArrowLeft, Loader2, Search } from "lucide-react";
+import { ArrowLeft, Loader2, Search, ChevronRight, ChevronDown } from "lucide-react";
 import { useAuth } from "../Login/ProtectedRoute";
 import { apiClient } from "../../api";
 import { Project } from "../../backend/types";
+import { buildAccountTreeRows, indexCostAccounts, subtreeSpent } from "../../utils/costAccounts";
 
 export default function ClientePresupuestoComponent() {
   const { user } = useAuth();
@@ -14,6 +15,15 @@ export default function ClientePresupuestoComponent() {
   const [loading, setLoading] = useState(false);
   const [detailLoading, setDetailLoading] = useState(false);
   const [accountSearchTerm, setAccountSearchTerm] = useState("");
+  const [collapsedAccounts, setCollapsedAccounts] = useState<Set<number>>(new Set());
+
+  const toggleAccountCollapse = (id: number) => {
+    setCollapsedAccounts(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id); else next.add(id);
+      return next;
+    });
+  };
 
   useEffect(() => {
     const load = async () => {
@@ -47,6 +57,7 @@ export default function ClientePresupuestoComponent() {
   const handleSelectProject = async (project: Project) => {
     setDetailLoading(true);
     setAccountSearchTerm("");
+    setCollapsedAccounts(new Set());
     try {
       const accounts = await apiClient.costAccounts.list(project.id);
       setSelectedProject({ ...project, accounts });
@@ -66,15 +77,28 @@ export default function ClientePresupuestoComponent() {
   }
 
   if (selectedProject) {
-    const totalBudget = selectedProject.accounts?.reduce((s, a) => s + (a.budgeted || 0), 0) ?? 0;
-    const totalSpent = selectedProject.accounts?.reduce((s, a) => s + Math.max(0, a.spent ?? 0), 0) ?? 0;
+    const allAccounts = selectedProject.accounts ?? [];
+    const accIndex = indexCostAccounts(allAccounts);
+    // Solo cuentas raíz: el presupuesto de las hijas está contenido en el del padre
+    const totalBudget = allAccounts.filter(a => a.parentId == null).reduce((s, a) => s + (a.budgeted || 0), 0);
+    const totalSpent = allAccounts.reduce((s, a) => s + Math.max(0, a.spent ?? 0), 0);
     const percentage = totalBudget > 0 ? (totalSpent / totalBudget) * 100 : 0;
     const progressColor = percentage > 100 ? "bg-red-500" : "bg-blue-600";
-    const overBudgetCount = selectedProject.accounts?.filter(
-      (a) => a.budgeted > 0 && (a.spent ?? 0) > a.budgeted
-    ).length ?? 0;
-    const totalAccounts = selectedProject.accounts?.length ?? 0;
-    const searchLower = accountSearchTerm.toLowerCase();
+    const overBudgetCount = allAccounts.filter(
+      (a) => a.budgeted > 0 && subtreeSpent(accIndex, a.id) > a.budgeted
+    ).length;
+    const totalAccounts = allAccounts.length;
+    const searchLower = accountSearchTerm.toLowerCase().trim();
+    const accountRows = buildAccountTreeRows(
+      allAccounts,
+      collapsedAccounts,
+      searchLower
+        ? (acc) =>
+            acc.name?.toLowerCase().includes(searchLower) ||
+            acc.detail?.toLowerCase().includes(searchLower) ||
+            acc.hierarchyCode?.toLowerCase().includes(searchLower)
+        : undefined
+    );
 
     return (
       <div>
@@ -152,25 +176,36 @@ export default function ClientePresupuestoComponent() {
                     </tr>
                   </thead>
                   <tbody className="divide-y">
-                    {selectedProject.accounts
-                      ?.filter(
-                        (acc) =>
-                          acc.name?.toLowerCase().includes(searchLower) ||
-                          acc.detail?.toLowerCase().includes(searchLower)
-                      )
-                      .sort((a, b) =>
-                        (a.name ?? "").localeCompare(b.name ?? "", undefined, {
-                          numeric: true,
-                          sensitivity: "base",
-                        })
-                      )
-                      .map((acc) => {
+                    {accountRows.map(({ account: acc, depth, hasChildren }) => {
                         const incidence = totalBudget > 0 ? (acc.budgeted / totalBudget) * 100 : 0;
-                        const spent = acc.spent ?? 0;
+                        const spent = subtreeSpent(accIndex, acc.id);
                         const accPct = acc.budgeted > 0 ? (spent / acc.budgeted) * 100 : 0;
                         return (
                           <tr key={acc.id} className="hover:bg-slate-50 transition-colors">
-                            <td className="px-6 py-4 font-medium text-slate-800">{acc.name}</td>
+                            <td className="px-6 py-4 font-medium text-slate-800">
+                              <div className="flex items-center gap-1.5" style={{ paddingLeft: `${depth * 1.5}rem` }}>
+                                {hasChildren ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => toggleAccountCollapse(acc.id)}
+                                    className="p-0.5 rounded text-slate-400 hover:bg-slate-200 hover:text-slate-700 transition-colors"
+                                    title={collapsedAccounts.has(acc.id) ? "Expandir" : "Colapsar"}
+                                  >
+                                    {collapsedAccounts.has(acc.id)
+                                      ? <ChevronRight className="h-4 w-4" />
+                                      : <ChevronDown className="h-4 w-4" />}
+                                  </button>
+                                ) : (
+                                  <span className="w-5" />
+                                )}
+                                {acc.hierarchyCode && (
+                                  <span className="font-mono text-xs bg-slate-100 text-slate-500 px-1.5 py-0.5 rounded shrink-0">
+                                    {acc.hierarchyCode}
+                                  </span>
+                                )}
+                                <span>{acc.name}</span>
+                              </div>
+                            </td>
                             <td className="px-6 py-4 text-slate-600 text-sm">{acc.detail}</td>
                             <td className="px-6 py-4 text-right">
                               <span className="px-3 py-1 rounded-full text-xs font-bold bg-blue-50 text-blue-700">

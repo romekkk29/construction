@@ -1,7 +1,12 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { PlanningPersonnel, PlanningTask, User } from '@/src/backend/types';
+import {
+  PlanningPersonnel,
+  PlanningTask,
+  PlanningAttendanceEntry,
+  User,
+} from '@/src/backend/types';
 import Modal from '../Styles/Modal';
-import { HardHat, User as UserIcon, Search, Trash2, X, Plus } from 'lucide-react';
+import { HardHat, User as UserIcon, Search, Trash2, X, Plus, CalendarCheck2 } from 'lucide-react';
 
 interface TaskFormModalProps {
   isOpen: boolean;
@@ -24,10 +29,13 @@ interface TaskFormModalProps {
     progress: number;
     taskType: 'task' | 'summary' | 'milestone';
     assignees: { personnelIds: number[]; userIds: number[] };
+    attendance: PlanningAttendanceEntry[];
   }) => Promise<void>;
   onDelete?: (id: number) => Promise<void>;
   onOpenPersonnelManager: () => void;
 }
+
+const DAY_SHORT = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
 
 const addDaysToISO = (iso: string, days: number): string => {
   const [y, m, d] = iso.split('-').map(Number);
@@ -48,6 +56,21 @@ const diffDaysISO = (startIso: string, endIso: string): number => {
   const dt2 = new Date(y2, m2 - 1, d2);
   const diff = Math.round((dt2.getTime() - dt1.getTime()) / (1000 * 60 * 60 * 24));
   return Math.max(1, diff);
+};
+
+const formatColDay = (iso: string): { dow: string; dm: string } => {
+  const [y, m, d] = iso.split('-').map(Number);
+  if (!y || !m || !d) return { dow: '', dm: iso };
+  const dt = new Date(y, m - 1, d);
+  return {
+    dow: DAY_SHORT[dt.getDay()],
+    dm: `${String(d).padStart(2, '0')}/${String(m).padStart(2, '0')}`,
+  };
+};
+
+const formatJornadas = (totalPct: number): string => {
+  const days = totalPct / 100;
+  return days.toLocaleString('es-AR', { maximumFractionDigits: 2 });
 };
 
 export default function TaskFormModal({
@@ -75,11 +98,14 @@ export default function TaskFormModal({
   const [selectedPersonnelIds, setSelectedPersonnelIds] = useState<number[]>([]);
   const [selectedUserIds, setSelectedUserIds] = useState<number[]>([]);
   const [assigneeSearch, setAssigneeSearch] = useState('');
+  const [attendanceMap, setAttendanceMap] = useState<Record<string, number>>({});
+  const [freePctMode, setFreePctMode] = useState(false);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     if (!isOpen) return;
     setAssigneeSearch('');
+    setFreePctMode(false);
     if (task) {
       setText(task.text);
       setDetails(task.details || '');
@@ -96,6 +122,14 @@ export default function TaskFormModal({
       setSelectedUserIds(
         task.assignees.filter((a) => a.type === 'user' && a.userId).map((a) => a.userId!)
       );
+      const initialMap: Record<string, number> = {};
+      for (const entry of task.attendance || []) {
+        const pKey = entry.type === 'personnel' ? `p:${entry.personnelId}` : `u:${entry.userId}`;
+        if (entry.workDate && entry.percentage > 0) {
+          initialMap[`${pKey}|${entry.workDate}`] = entry.percentage;
+        }
+      }
+      setAttendanceMap(initialMap);
     } else {
       setText('');
       setDetails('');
@@ -107,6 +141,7 @@ export default function TaskFormModal({
       setProgress(0);
       setSelectedPersonnelIds([]);
       setSelectedUserIds([]);
+      setAttendanceMap({});
     }
   }, [isOpen, task, defaultParentId, defaultStartDate]);
 
@@ -171,6 +206,89 @@ export default function TaskFormModal({
     );
   };
 
+  const selectedAssignees = useMemo(() => {
+    return [
+      ...selectedPersonnelIds
+        .map((id) => personnel.find((p) => p.id === id))
+        .filter(Boolean)
+        .map((p) => ({
+          key: `p:${p!.id}`,
+          type: 'personnel' as const,
+          personnelId: p!.id,
+          userId: undefined,
+          name: p!.name,
+          label: p!.roleTitle ? `${p!.name} (${p!.roleTitle})` : p!.name,
+          onRemove: () => togglePersonnel(p!.id),
+        })),
+      ...selectedUserIds
+        .map((id) => users.find((u) => u.id === id))
+        .filter(Boolean)
+        .map((u) => ({
+          key: `u:${u!.id}`,
+          type: 'user' as const,
+          personnelId: undefined,
+          userId: u!.id,
+          name: `${u!.name} ${u!.lastName || ''}`.trim(),
+          label: `${u!.name} ${u!.lastName || ''}`.trim(),
+          onRemove: () => toggleUser(u!.id),
+        })),
+    ];
+  }, [selectedPersonnelIds, selectedUserIds, personnel, users]);
+
+  // Build date columns covering the activity days (capped at 62 days for UI smoothness)
+  const activityDates = useMemo(() => {
+    const set = new Set<string>();
+    const totalDays = taskType === 'milestone' ? 1 : Math.min(62, Math.max(1, duration || 1));
+    if (startDate) {
+      for (let i = 0; i < totalDays; i++) {
+        set.add(addDaysToISO(startDate, i));
+      }
+    }
+    // Keep any already-recorded attendance dates even if activity dates shifted
+    for (const k of Object.keys(attendanceMap)) {
+      const datePart = k.split('|')[1];
+      if (datePart && attendanceMap[k] > 0) set.add(datePart);
+    }
+    return Array.from(set).sort();
+  }, [startDate, duration, taskType, attendanceMap]);
+
+  const setCellPct = (personKey: string, dateIso: string, pct: number) => {
+    const clamped = Math.min(100, Math.max(0, Math.round(pct)));
+    const mapKey = `${personKey}|${dateIso}`;
+    setAttendanceMap((prev) => {
+      const next = { ...prev };
+      if (clamped <= 0) {
+        delete next[mapKey];
+      } else {
+        next[mapKey] = clamped;
+      }
+      return next;
+    });
+  };
+
+  const cycleCellPct = (personKey: string, dateIso: string) => {
+    if (!canEdit) return;
+    const current = attendanceMap[`${personKey}|${dateIso}`] || 0;
+    const next = current === 0 ? 100 : current === 100 ? 50 : 0;
+    setCellPct(personKey, dateIso, next);
+  };
+
+  const fillRowPct = (personKey: string, pct: number) => {
+    if (!canEdit) return;
+    setAttendanceMap((prev) => {
+      const next = { ...prev };
+      for (const d of activityDates) {
+        const k = `${personKey}|${d}`;
+        if (pct <= 0) {
+          delete next[k];
+        } else {
+          next[k] = pct;
+        }
+      }
+      return next;
+    });
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canEdit) return;
@@ -178,6 +296,24 @@ export default function TaskFormModal({
       alert('Indicá un nombre para la actividad');
       return;
     }
+
+    const activePersonKeys = new Set(selectedAssignees.map((a) => a.key));
+    const attendance: PlanningAttendanceEntry[] = [];
+    for (const [mapKey, pct] of Object.entries(attendanceMap)) {
+      if (pct <= 0) continue;
+      const [pKey, workDate] = mapKey.split('|');
+      if (!activePersonKeys.has(pKey) || !workDate) continue;
+      const [kind, rawId] = pKey.split(':');
+      const numId = parseInt(rawId, 10);
+      if (!numId) continue;
+      attendance.push({
+        type: kind === 'p' ? 'personnel' : 'user',
+        ...(kind === 'p' ? { personnelId: numId } : { userId: numId }),
+        workDate,
+        percentage: pct,
+      });
+    }
+
     setSaving(true);
     try {
       await onSave({
@@ -194,6 +330,7 @@ export default function TaskFormModal({
           personnelIds: selectedPersonnelIds,
           userIds: selectedUserIds,
         },
+        attendance,
       });
       onClose();
     } catch (err: any) {
@@ -228,27 +365,6 @@ export default function TaskFormModal({
         `${u.name} ${u.lastName || ''} ${u.rol?.name || ''}`.toLowerCase().includes(term)
       )
     : users;
-
-  const selectedChips = [
-    ...selectedPersonnelIds
-      .map((id) => personnel.find((p) => p.id === id))
-      .filter(Boolean)
-      .map((p) => ({
-        key: `p-${p!.id}`,
-        label: p!.roleTitle ? `${p!.name} (${p!.roleTitle})` : p!.name,
-        type: 'personnel' as const,
-        onRemove: () => togglePersonnel(p!.id),
-      })),
-    ...selectedUserIds
-      .map((id) => users.find((u) => u.id === id))
-      .filter(Boolean)
-      .map((u) => ({
-        key: `u-${u!.id}`,
-        label: `${u!.name} ${u!.lastName || ''}`.trim(),
-        type: 'user' as const,
-        onRemove: () => toggleUser(u!.id),
-      })),
-  ];
 
   return (
     <Modal
@@ -387,7 +503,7 @@ export default function TaskFormModal({
         <div className="border border-slate-200 rounded-xl p-3.5 space-y-3 bg-slate-50/70">
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <label className="text-xs font-bold text-slate-700 uppercase tracking-wide">
-              Personal asignado ({selectedChips.length})
+              Personal asignado ({selectedAssignees.length})
             </label>
             {canEdit && (
               <button
@@ -400,9 +516,9 @@ export default function TaskFormModal({
             )}
           </div>
 
-          {selectedChips.length > 0 && (
+          {selectedAssignees.length > 0 && (
             <div className="flex flex-wrap gap-1.5">
-              {selectedChips.map((c) => (
+              {selectedAssignees.map((c) => (
                 <span
                   key={c.key}
                   className={`inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-1 rounded-full border ${
@@ -449,7 +565,7 @@ export default function TaskFormModal({
                   <div className="text-[11px] font-bold text-amber-700 uppercase mb-1.5 flex items-center gap-1">
                     <HardHat className="h-3.5 w-3.5" /> Personal de obra
                   </div>
-                  <div className="max-h-36 overflow-y-auto space-y-1">
+                  <div className="max-h-32 overflow-y-auto space-y-1">
                     {filteredPersonnel.length === 0 ? (
                       <p className="text-xs text-slate-400 py-2 text-center">Sin personal cargado</p>
                     ) : (
@@ -483,7 +599,7 @@ export default function TaskFormModal({
                   <div className="text-[11px] font-bold text-blue-700 uppercase mb-1.5 flex items-center gap-1">
                     <UserIcon className="h-3.5 w-3.5" /> Usuarios de la app
                   </div>
-                  <div className="max-h-36 overflow-y-auto space-y-1">
+                  <div className="max-h-32 overflow-y-auto space-y-1">
                     {filteredUsers.length === 0 ? (
                       <p className="text-xs text-slate-400 py-2 text-center">Sin usuarios</p>
                     ) : (
@@ -517,6 +633,137 @@ export default function TaskFormModal({
             </>
           )}
         </div>
+
+        {/* Grilla de Participación Diaria (%) */}
+        {selectedAssignees.length > 0 && activityDates.length > 0 && (
+          <div className="border border-slate-200 rounded-xl p-3.5 space-y-2.5 bg-white">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div>
+                <h3 className="text-xs font-bold text-slate-700 uppercase tracking-wide flex items-center gap-1.5">
+                  <CalendarCheck2 className="h-4 w-4 text-emerald-600" />
+                  Participación diaria (%)
+                </h3>
+                <p className="text-[11px] text-slate-500">
+                  {freePctMode
+                    ? 'Ingresá el porcentaje exacto (0 a 100%) de cada día.'
+                    : 'Hacé click en cada día para alternar: — → 100% → 50% → —.'}
+                </p>
+              </div>
+              {canEdit && (
+                <button
+                  type="button"
+                  onClick={() => setFreePctMode((v) => !v)}
+                  className={`text-[11px] font-semibold px-2.5 py-1 rounded-lg border transition ${
+                    freePctMode
+                      ? 'bg-blue-50 text-blue-700 border-blue-200'
+                      : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  {freePctMode ? 'Volver a click rápido' : 'Ingresar % exacto'}
+                </button>
+              )}
+            </div>
+
+            <div className="overflow-x-auto border border-slate-200 rounded-lg">
+              <table className="w-full text-xs border-collapse">
+                <thead>
+                  <tr className="bg-slate-50 border-b border-slate-200">
+                    <th className="sticky left-0 z-10 bg-slate-50 text-left px-2.5 py-2 font-semibold text-slate-600 min-w-[155px] border-r border-slate-200">
+                      Persona
+                    </th>
+                    {activityDates.map((d) => {
+                      const { dow, dm } = formatColDay(d);
+                      return (
+                        <th key={d} className="px-1.5 py-1.5 text-center font-medium text-slate-600 min-w-[54px]">
+                          <div className="text-[10px] text-slate-400 uppercase">{dow}</div>
+                          <div className="font-semibold">{dm}</div>
+                        </th>
+                      );
+                    })}
+                    <th className="px-2.5 py-2 text-right font-semibold text-slate-600 min-w-[78px] border-l border-slate-200">
+                      Total
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {selectedAssignees.map((person) => {
+                    let rowPctSum = 0;
+                    for (const d of activityDates) {
+                      rowPctSum += attendanceMap[`${person.key}|${d}`] || 0;
+                    }
+                    return (
+                      <tr key={person.key} className="hover:bg-slate-50/50">
+                        <td className="sticky left-0 z-10 bg-white px-2.5 py-2 border-r border-slate-200">
+                          <div className="font-semibold text-slate-800 truncate max-w-[140px]">
+                            {person.name}
+                          </div>
+                          {canEdit && (
+                            <div className="flex items-center gap-1.5 mt-0.5">
+                              <button
+                                type="button"
+                                onClick={() => fillRowPct(person.key, 100)}
+                                className="text-[10px] text-emerald-700 hover:underline font-medium"
+                              >
+                                Todo 100%
+                              </button>
+                              <span className="text-slate-300">·</span>
+                              <button
+                                type="button"
+                                onClick={() => fillRowPct(person.key, 0)}
+                                className="text-[10px] text-slate-400 hover:text-red-600 hover:underline"
+                              >
+                                Limpiar
+                              </button>
+                            </div>
+                          )}
+                        </td>
+                        {activityDates.map((d) => {
+                          const pct = attendanceMap[`${person.key}|${d}`] || 0;
+                          return (
+                            <td key={d} className="px-1 py-1.5 text-center">
+                              {freePctMode && canEdit ? (
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={100}
+                                  step={5}
+                                  value={pct || ''}
+                                  placeholder="0"
+                                  onChange={(e) =>
+                                    setCellPct(person.key, d, Number(e.target.value) || 0)
+                                  }
+                                  className="w-12 rounded border border-slate-300 px-1 py-1 text-center text-xs focus:border-blue-500 focus:outline-none"
+                                />
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled={!canEdit}
+                                  onClick={() => cycleCellPct(person.key, d)}
+                                  className={`w-11 py-1 rounded-md text-[11px] font-bold border transition ${
+                                    pct >= 100
+                                      ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                                      : pct > 0
+                                        ? 'bg-amber-100 text-amber-800 border-amber-300'
+                                        : 'bg-slate-50 text-slate-400 border-slate-200 hover:border-slate-300'
+                                  } disabled:cursor-default`}
+                                >
+                                  {pct > 0 ? `${pct}%` : '—'}
+                                </button>
+                              )}
+                            </td>
+                          );
+                        })}
+                        <td className="px-2.5 py-2 text-right font-bold text-slate-700 border-l border-slate-200 whitespace-nowrap">
+                          {formatJornadas(rowPctSum)} d
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
 
         <div className="flex items-center justify-between pt-2 border-t border-slate-100">
           <div>

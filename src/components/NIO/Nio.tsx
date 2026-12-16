@@ -701,7 +701,7 @@ export default function NioComponent() {
                                 <div className="md:col-span-4">
                                   <p className="text-[10px] md:hidden text-slate-400 font-bold uppercase mb-1">Cuenta Imputación</p>
                                   <p className="text-sm font-semibold text-emerald-700 bg-emerald-50 px-3 py-1 rounded-lg inline-block md:block">
-                                    { account?.name+" "+ account?.detail}
+                                    {(account?.hierarchyCode ? account.hierarchyCode + " " : "") + account?.name + " " + account?.detail}
                                   </p>
                                 </div>
                               </div>
@@ -774,7 +774,7 @@ export default function NioComponent() {
                                     {/* 3. Cuenta (Ahora sí toma el espacio asignado) */}
                                     <div className="md:col-span-2">
                                       <p className="text-[10px] leading-tight font-medium text-emerald-700 break-words bg-emerald-50 p-1.5 rounded border border-emerald-100">
-                                        {account?.name} {account?.detail}
+                                        {account?.hierarchyCode ? account.hierarchyCode + " " : ""}{account?.name} {account?.detail}
                                       </p>
                                     </div>
 
@@ -918,7 +918,7 @@ export default function NioComponent() {
                                     {/* 3. Cuenta (Ahora sí toma el espacio asignado) */}
                                     <div className="md:col-span-1">
                                       <p className="text-[10px] leading-tight font-medium text-emerald-700 break-words bg-emerald-50 p-1.5 rounded border border-emerald-100">
-                                        {account?.name} {account?.detail}
+                                        {account?.hierarchyCode ? account.hierarchyCode + " " : ""}{account?.name} {account?.detail}
                                       </p>
                                     </div>
 
@@ -1108,7 +1108,7 @@ export default function NioComponent() {
                                     {/* 3. Cuenta (Ahora sí toma el espacio asignado) */}
                                     <div className="md:col-span-1">
                                       <p className="text-[10px] leading-tight font-medium text-emerald-700 break-words bg-emerald-50 p-1.5 rounded border border-emerald-100">
-                                        {account?.name} {account?.detail}
+                                        {account?.hierarchyCode ? account.hierarchyCode + " " : ""}{account?.name} {account?.detail}
                                       </p>
                                     </div>
 

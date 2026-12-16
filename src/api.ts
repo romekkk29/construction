@@ -1,4 +1,4 @@
-import { Project, Supply, User, Role, CostAccount, Driver, ConstructionBookDocument, ProjectStock, StockConsumption, PlanningPersonnel, PlanningTask, PlanningLink, PlanningData } from './backend/types.js';
+import { Project, Supply, User, Role, CostAccount, Driver, ConstructionBookDocument, ProjectStock, StockConsumption, PlanningPersonnel, PlanningTask, PlanningLink, PlanningData, PlanningAttendanceEntry, PersonnelJornalesSummary, PersonnelPayment } from './backend/types.js';
 
 const API_BASE_URL = '/api';
 
@@ -173,6 +173,9 @@ export const apiClient = {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(p),
       });
+      if (!res.ok) {
+        throw await res.json();
+      }
       return res.json();
     },
 
@@ -180,6 +183,9 @@ export const apiClient = {
       const res = await fetch(`${API_BASE_URL}/costaccounts/${id}`, {
         method: 'DELETE',
       });
+      if (!res.ok) {
+        throw await res.json();
+      }
       return res.json();
     },
     inflaList: async (projectId: number): Promise<any[]> => {
@@ -625,6 +631,43 @@ export const apiClient = {
       return res.json();
     },
   },
+  personnelPayments: {
+    jornales: async (projectId: number): Promise<PersonnelJornalesSummary[]> => {
+      const res = await fetch(`${API_BASE_URL}/personnel-jornales?projectId=${projectId}`);
+      if (!res.ok) throw await res.json();
+      return res.json();
+    },
+    list: async (projectId?: number): Promise<PersonnelPayment[]> => {
+      const qs = projectId ? `?projectId=${projectId}` : '';
+      const res = await fetch(`${API_BASE_URL}/personnel-payments${qs}`);
+      if (!res.ok) throw await res.json();
+      return res.json();
+    },
+    create: async (payload: {
+      projectId: number;
+      costAccountId: number;
+      amount: number;
+      paidTo?: string;
+      detail?: string;
+      paymentDate?: string;
+      items: { personnelId?: number; userId?: number; workDate: string; jornales: number }[];
+    }): Promise<{ id: number }> => {
+      const res = await fetch(`${API_BASE_URL}/personnel-payments`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) throw await res.json();
+      return res.json();
+    },
+    delete: async (id: number): Promise<{ message: string }> => {
+      const res = await fetch(`${API_BASE_URL}/personnel-payments/${id}`, {
+        method: 'DELETE',
+      });
+      if (!res.ok) throw await res.json();
+      return res.json();
+    },
+  },
   planning: {
     get: async (projectId: number): Promise<PlanningData> => {
       const res = await fetch(`${API_BASE_URL}/planning/${projectId}`);
@@ -645,6 +688,7 @@ export const apiClient = {
         open?: boolean;
         sortOrder?: number;
         assignees?: { personnelIds: number[]; userIds: number[] };
+        attendance?: PlanningAttendanceEntry[];
       }
     ): Promise<PlanningTask> => {
       const res = await fetch(`${API_BASE_URL}/planning/${projectId}/tasks`, {
@@ -669,6 +713,7 @@ export const apiClient = {
         open: boolean;
         sortOrder: number;
         assignees: { personnelIds: number[]; userIds: number[] };
+        attendance: PlanningAttendanceEntry[];
       }>
     ): Promise<PlanningTask> => {
       const res = await fetch(`${API_BASE_URL}/planning/tasks/${id}`, {
@@ -682,6 +727,18 @@ export const apiClient = {
     deleteTask: async (id: number): Promise<{ message: string }> => {
       const res = await fetch(`${API_BASE_URL}/planning/tasks/${id}`, {
         method: 'DELETE',
+      });
+      if (!res.ok) throw await res.json();
+      return res.json();
+    },
+    saveAttendance: async (
+      taskId: number,
+      entries: PlanningAttendanceEntry[]
+    ): Promise<PlanningAttendanceEntry[]> => {
+      const res = await fetch(`${API_BASE_URL}/planning/tasks/${taskId}/attendance`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ entries }),
       });
       if (!res.ok) throw await res.json();
       return res.json();

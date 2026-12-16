@@ -46,6 +46,7 @@ import NioDefectComponent from './components/NIO/NioDefect';
 import NioHistoryComponent from './components/NIO/NioHistory';
 import StockComponent from './components/Stock/Stock';
 import PlanningComponent from './components/Planning/Planning';
+import PersonalPagosComponent from './components/PersonalPagos/PersonalPagos';
 import Header from './components/Styles/Header';
 import SidebarItem from './components/Styles/SideBarItem';
 import { useAuth } from './components/Login/ProtectedRoute';
@@ -130,6 +131,7 @@ export default function App() {
       case 'supplies': return renderSupplies();
       case 'stock': return isCliente ? renderClientePagos() : <StockComponent />;
       case 'planning': return isCliente ? renderClientePagos() : <PlanningComponent />;
+      case 'personalPagos': return isCliente ? renderClientePagos() : <PersonalPagosComponent />;
       case 'users': return renderUsers();
       case 'nio': return renderNio();
       case 'traza': return renderTraza();
@@ -169,6 +171,7 @@ export default function App() {
               <SidebarItem icon={History} label="Historial NIOs" active={activeView === 'nioHistory'} onClick={() => setActiveView('nioHistory')} />
               <SidebarItem icon={Construction} label="Obras y Presupuestos" active={activeView === 'projects'} onClick={() => setActiveView('projects')} />
               <SidebarItem icon={CalendarRange} label="Planning" active={activeView === 'planning'} onClick={() => setActiveView('planning')} />
+              <SidebarItem icon={Wallet} label="Personal y Pagos" active={activeView === 'personalPagos'} onClick={() => setActiveView('personalPagos')} />
               {user.role_id !== 2 && user.role_id !== 3 &&
                 <SidebarItem icon={CreditCard} label="Pagos de Intangibles" active={activeView === 'pagosIntangibles'} onClick={() => setActiveView('pagosIntangibles')} />
               }
@@ -218,6 +221,7 @@ export default function App() {
                   <SidebarItem icon={History} label="Historial NIOs" active={activeView === 'nioHistory'} onClick={() => { setActiveView('nioHistory'); setSidebarOpen(false); }} />
                   <SidebarItem icon={Construction} label="Obras" active={activeView === 'projects'} onClick={() => { setActiveView('projects'); setSidebarOpen(false); }} />
                   <SidebarItem icon={CalendarRange} label="Planning" active={activeView === 'planning'} onClick={() => { setActiveView('planning'); setSidebarOpen(false); }} />
+                  <SidebarItem icon={Wallet} label="Personal y Pagos" active={activeView === 'personalPagos'} onClick={() => { setActiveView('personalPagos'); setSidebarOpen(false); }} />
                   {user.role_id !== 2 && user.role_id !== 3 &&
                     <SidebarItem icon={CreditCard} label="Pagos de Intangibles" active={activeView === 'pagosIntangibles'} onClick={() => { setActiveView('pagosIntangibles'); setSidebarOpen(false); }} />
                   }

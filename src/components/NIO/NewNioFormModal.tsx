@@ -2,6 +2,7 @@ import React, { useState, useEffect,useMemo } from "react";
 import Modal from "../Styles/Modal";
 import { Project, Supply, User } from "../../backend/types";
 import { apiClient } from './../../api';
+import { sortCostAccounts, accountLabel } from "../../utils/costAccounts";
 
 import { 
   Send, 
@@ -304,8 +305,8 @@ useEffect(() => {
                 className="w-full p-3 border-2 border-emerald-100 rounded-xl bg-white"
               >
                 <option value="">Seleccionar Cuenta...</option>
-                {projectSelect?.accounts?.map(acc => (
-                  <option key={acc.id} value={acc.id}>{acc.name +" "+ acc.detail}</option>
+                {sortCostAccounts(projectSelect?.accounts ?? []).map(acc => (
+                  <option key={acc.id} value={acc.id}>{accountLabel(acc)}</option>
                 ))}
               </select>
             </div>

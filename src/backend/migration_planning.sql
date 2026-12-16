@@ -63,3 +63,27 @@ CREATE INDEX IF NOT EXISTS idx_planning_links_project ON planning_links(project_
 CREATE INDEX IF NOT EXISTS idx_planning_task_assignees_task ON planning_task_assignees(task_id);
 CREATE UNIQUE INDEX IF NOT EXISTS uq_planning_task_personnel ON planning_task_assignees(task_id, personnel_id) WHERE personnel_id IS NOT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS uq_planning_task_user ON planning_task_assignees(task_id, user_id) WHERE user_id IS NOT NULL;
+
+-- Participación / asistencia diaria por porcentaje (0-100%) de cada persona en una actividad
+CREATE TABLE IF NOT EXISTS planning_task_attendance (
+    id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    task_id INTEGER NOT NULL REFERENCES planning_tasks(id) ON DELETE CASCADE,
+    personnel_id INTEGER REFERENCES planning_personnel(id) ON DELETE CASCADE,
+    user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+    work_date DATE NOT NULL,
+    percentage NUMERIC(5, 2) NOT NULL DEFAULT 100 CHECK (percentage >= 0 AND percentage <= 100),
+    notes TEXT,
+    updated_by INTEGER REFERENCES users(id),
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT chk_planning_attendance_one CHECK (
+        (personnel_id IS NOT NULL AND user_id IS NULL) OR
+        (personnel_id IS NULL AND user_id IS NOT NULL)
+    )
+);
+
+CREATE INDEX IF NOT EXISTS idx_planning_attendance_task ON planning_task_attendance(task_id);
+CREATE INDEX IF NOT EXISTS idx_planning_attendance_date ON planning_task_attendance(work_date);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_planning_attendance_personnel_date
+    ON planning_task_attendance(task_id, personnel_id, work_date) WHERE personnel_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_planning_attendance_user_date
+    ON planning_task_attendance(task_id, user_id, work_date) WHERE user_id IS NOT NULL;

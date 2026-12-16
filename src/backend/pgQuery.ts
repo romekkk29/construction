@@ -24,7 +24,7 @@ export const pgQuery = async (
         SELECT 
           p.id, 
           p.name,
-          COALESCE(SUM(ca.budgeted), 0) AS total_budgeted,
+          COALESCE(SUM(ca.budgeted) FILTER (WHERE ca.parent_id IS NULL), 0) AS total_budgeted,
           COALESCE(SUM(ca.spent), 0) AS total_spent
         FROM projects p
         LEFT JOIN cost_accounts ca ON p.id = ca.project_id AND ca.is_enable = TRUE
@@ -554,6 +554,8 @@ export const pgQuery = async (
             c.detail,
             c.budgeted,
             c.spent,
+            c.parent_id,
+            c.hierarchy_code,
             c.is_enable
           FROM cost_accounts c
           WHERE c.project_id = $1 and c.is_enable = TRUE
@@ -573,6 +575,8 @@ export const pgQuery = async (
           c.detail,
           c.budgeted,
           c.spent,
+          c.parent_id,
+          c.hierarchy_code,
           c.is_enable
         FROM cost_accounts c
         WHERE c.is_enable = TRUE
