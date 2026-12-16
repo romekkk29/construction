@@ -85,7 +85,20 @@ export default function TrazaComponent() {
           }
 
           // Retornamos el item con toda su trazabilidad unificada
-          return hasSell ? { ...item, ...hasSell, ...driverInfo } : item;
+          // OJO: item.id debe seguir siendo el id de nios_supplies; el id del sell va en sell_id
+          return hasSell
+            ? {
+                ...item,
+                sell_id: hasSell.id,
+                nios_supplies_id: item.id,
+                oc_number: hasSell.oc_number,
+                supplier: hasSell.supplier,
+                price_individual: hasSell.price_individual,
+                price_total: hasSell.price_total,
+                creation_date: hasSell.creation_date,
+                ...driverInfo
+              }
+            : item;
         });
 
         // 3. Control de Unicidad para las NIOs (Cabeceras)
@@ -177,20 +190,22 @@ const driverChartData = useMemo(() => {
 
         relevantSupplies.forEach(item => {
             // Solo contamos si tiene chofer asignado y fechas de viaje
-            if ((item.driver_id||item.driverId) && item.driver_date && item.reception_date) {
+            const driverId = item.driverId ?? item.driver_id;
+            if (driverId && item.driver_date) {
                 const d = new Date(item.driver_date);
-                const r = new Date(item.reception_date);
+                // Si todavía no fue recibido, medimos el tiempo en tránsito hasta hoy
+                const r = item.reception_date ? new Date(item.reception_date) : new Date();
                 
                 // Diferencia en días (Tiempo de viaje)
                 const diffDays = (r.getTime() - d.getTime()) / (1000 * 60 * 60 * 24);
 
-                if (!stats[item.driver_id]) {
-                    const driverName = drivers.find(dr => dr.id === item.driverId)?.name || `Chofer ${item.driver_id}`;
-                    stats[item.driver_id] = { name: driverName, count: 0, totalDays: 0 };
+                if (!stats[driverId]) {
+                    const driverName = drivers.find(dr => dr.id == driverId)?.name || `Chofer ${driverId}`;
+                    stats[driverId] = { name: driverName, count: 0, totalDays: 0 };
                 }
                 
-                stats[item.driver_id].count += 1; // Un NIOSupplier con driver = 1 viaje
-                stats[item.driver_id].totalDays += Math.max(0, diffDays);
+                stats[driverId].count += 1; // Un NIOSupplier con driver = 1 viaje
+                stats[driverId].totalDays += Math.max(0, diffDays);
             }
         });
 

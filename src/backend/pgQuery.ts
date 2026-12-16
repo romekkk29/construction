@@ -1,6 +1,6 @@
 import { query } from './db.js';
 
-type Action =  'SELECT_DASHBOARD' | 'SELECT_NIO_DEFECT' | 'SELECT_NIO_DEFECT_COST' | 'SELECT' | 'SELECT_NIOS_FOURTH'| 'SELECT_NIOS_THIRD' | 'SELECT_NIOS' | 'SELECT_NIOS_SECOND' | 'SELECT_NIOS_FIRST' | 'SELECT_NIOS_COMPLETED' | 'SELECT_NIOS_HISTORY' | 'INSERT' | 'INSERT_MANY' | 'UPDATE' | 'UPDATE_COUNT' | 'UPDATE_MANY' | 'DELETE' | 'SELECT_USERS' | 'SELECT_COST_ACCOUNT' | 'SELECT_BY_EMAIL' | 'SELECT_INTANGIBLE_PAYMENTS' | 'SELECT_INFLA' | 'SELECT_PROJECT_USERS';
+type Action =  'SELECT_DASHBOARD' | 'SELECT_NIO_DEFECT' | 'SELECT_NIO_DEFECT_COST' | 'SELECT' | 'SELECT_NIOS_FOURTH'| 'SELECT_NIOS_THIRD' | 'SELECT_NIOS' | 'SELECT_NIOS_SECOND' | 'SELECT_NIOS_FIRST' | 'SELECT_NIOS_COMPLETED' | 'SELECT_NIOS_HISTORY' | 'SELECT_BY_NIOS_SUPPLY' | 'SELECT_BY_NIOS_SELLS' | 'SELECT_NIO_SUPPLY_DUP' | 'INSERT' | 'INSERT_MANY' | 'UPDATE' | 'UPDATE_COUNT' | 'UPDATE_MANY' | 'DELETE' | 'SELECT_USERS' | 'SELECT_COST_ACCOUNT' | 'SELECT_BY_EMAIL' | 'SELECT_INTANGIBLE_PAYMENTS' | 'SELECT_INFLA' | 'SELECT_PROJECT_USERS';
 
 export const pgQuery = async (
   table: string,
@@ -335,6 +335,24 @@ export const pgQuery = async (
       `;
       const rows = await query(sql, [projectId, roleId, userId, data?.search ?? null, data?.status ?? null, limit, offset, data?.accountId ?? null]);
       return rows;
+    }
+    case 'SELECT_BY_NIOS_SUPPLY': {
+      return query(
+        `SELECT * FROM ${table} WHERE nios_supplies_id = $1 AND is_enable = TRUE ORDER BY id DESC`,
+        [data.id]
+      );
+    }
+    case 'SELECT_BY_NIOS_SELLS': {
+      return query(
+        `SELECT * FROM ${table} WHERE nios_sells_id = $1 AND is_enable = TRUE ORDER BY id DESC`,
+        [data.id]
+      );
+    }
+    case 'SELECT_NIO_SUPPLY_DUP': {
+      return query(
+        `SELECT * FROM ${table} WHERE nios_id = $1 AND supplies_id = $2 AND account_id = $3 AND is_return = $4 AND is_enable = TRUE ORDER BY id`,
+        [data.nios_id, data.supplies_id, data.account_id, data.is_return]
+      );
     }
     case 'INSERT': {
       const keys = Object.keys(data);

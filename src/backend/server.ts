@@ -593,16 +593,37 @@ app.put('/api/nios/:id', asyncHandler(async (req: any, res: any) => {
   const dataArray = Array.isArray(nioSuppliers) ? nioSuppliers : (nioSuppliers ? [nioSuppliers] : []);
   for (const element of dataArray) {
     if(isNaN((element.id))){
-      let el={
-          nios_id: id,           // El ID que vincula todo
-          user_id: 1,
-          supplies_id: element.supply.id,  // Ajustado a supplies_id según tu SQL
+      const accountId = parseInt(element.accountId);
+      const isReturn = !!element.isReturn;
+      // Idempotencia: si el insumo ya existe en la NIO (misma cuenta y tipo), se actualiza en vez de duplicar
+      let existingRow: any = null;
+      if (Number.isFinite(accountId)) {
+        const dupes = await pgQuery('nios_supplies', 'SELECT_NIO_SUPPLY_DUP', {
+          nios_id: id,
+          supplies_id: element.supply.id,
+          account_id: accountId,
+          is_return: isReturn
+        });
+        existingRow = Array.isArray(dupes) ? dupes[0] : dupes;
+      }
+      if (existingRow) {
+        await pgQuery('nios_supplies', 'UPDATE', {
+          id: existingRow.id,
           quantity: element.quantity,
-          status:  1,
-          account_id: parseInt(element.accountId),
-          detail: element.detail || "Sin detalle",
-          is_return: !!element.isReturn}
-        const created = await pgQuery('nios_supplies', 'INSERT', el);
+          detail: element.detail || existingRow.detail
+        });
+      } else {
+        let el={
+            nios_id: id,           // El ID que vincula todo
+            user_id: 1,
+            supplies_id: element.supply.id,  // Ajustado a supplies_id según tu SQL
+            quantity: element.quantity,
+            status:  1,
+            account_id: accountId,
+            detail: element.detail || "Sin detalle",
+            is_return: isReturn}
+          const created = await pgQuery('nios_supplies', 'INSERT', el);
+      }
     }
   };
   for (const element of idsDelete) {
@@ -624,6 +645,9 @@ app.post('/api/nios_sell', asyncHandler(async (req: any, res: any) => {
   // 1. Obtener el registro actual de la tabla supplies
   // Asumiendo que niosSupply.nios_supplies_id es la FK hacia supplies.id
   const currentSupplyId = await pgQuery('nios_supplies', 'SELECT', { id: niosSupply.nios_supplies_id });
+  if (!currentSupplyId) {
+    return res.status(404).json({ message: 'Insumo de NIO no encontrado' });
+  }
 
   const currentSupply = await pgQuery('supplies', 'SELECT', { id: currentSupplyId.supplies_id });
 
@@ -659,6 +683,41 @@ app.post('/api/nios_sell', asyncHandler(async (req: any, res: any) => {
   };
 
   const { quantity: _qty, ...niosSellPayload } = niosSupply;
+
+  // Idempotencia: si ya existe una OC activa para este insumo, se actualiza
+  // en lugar de insertar un duplicado y spent se ajusta solo por la diferencia
+  const existingSells = await pgQuery('nios_sells', 'SELECT_BY_NIOS_SUPPLY', { id: niosSupply.nios_supplies_id });
+  const existingSell = Array.isArray(existingSells) ? existingSells[0] : existingSells;
+
+  if (existingSell) {
+    if (existingSell.status === 5) {
+      return res.status(409).json({ message: 'Este insumo ya tiene una orden de compra completada' });
+    }
+
+    const previousTotal = parseFloat(existingSell.price_total) || 0;
+    const newTotal = parseFloat(niosSellPayload.price_total) || 0;
+    const spentDelta = newTotal - previousTotal;
+
+    const updatedNioSell = await pgQuery('nios_sells', 'UPDATE', {
+      id: existingSell.id,
+      oc_number: niosSellPayload.oc_number,
+      supplier: niosSellPayload.supplier,
+      price_individual: niosSellPayload.price_individual,
+      price_total: niosSellPayload.price_total,
+      user_id: niosSellPayload.user_id
+    });
+    await pgQuery('nios_supplies', 'UPDATE', niosSupplyUpdate);
+    if (spentDelta !== 0) {
+      await pgQuery('cost_accounts', 'UPDATE_COUNT', {
+        id: account_id,
+        column: 'spent',
+        amount: spentDelta
+      });
+    }
+
+    return res.status(200).json(updatedNioSell);
+  }
+
   const createdNioSell = await pgQuery('nios_sells', 'INSERT', niosSellPayload);
   const updateNioSupply = await pgQuery('nios_supplies', 'UPDATE', niosSupplyUpdate);
   await pgQuery('cost_accounts', 'UPDATE_COUNT', updateAccount);
@@ -668,22 +727,53 @@ app.post('/api/nios_sell', asyncHandler(async (req: any, res: any) => {
 app.post('/api/nios_driver', asyncHandler(async (req: any, res: any) => {
   const {niosDriver,user} = req.body;
 
+  const driverId = parseInt(niosDriver.driverId);
+  if (!Number.isFinite(driverId)) {
+    return res.status(400).json({ message: 'Chofer inválido' });
+  }
+
   const niosDriverSave = {
     nios_sells_id:niosDriver.id,
-    user_id: user, 
-    driver_id:parseInt(niosDriver.driverId),
+    user_id: user,
+    driver_id:driverId,
     status: 4
   };
   const niosSupplyUpdate = {
     id:niosDriver.nios_supplies_id,
     status: 4
   };
+
+  // Idempotencia: si la venta ya tiene un chofer activo, se actualiza en vez de duplicar
+  const existingDrivers = await pgQuery('nios_driver', 'SELECT_BY_NIOS_SELLS', { id: niosDriver.id });
+  const existingDriver = Array.isArray(existingDrivers) ? existingDrivers[0] : existingDrivers;
+
+  if (existingDriver) {
+    if (existingDriver.status === 5) {
+      return res.status(409).json({ message: 'Esta entrega ya fue completada' });
+    }
+    const updatedDriver = await pgQuery('nios_driver', 'UPDATE', {
+      id: existingDriver.id,
+      driver_id: driverId,
+      user_id: user
+    });
+    await pgQuery('nios_supplies', 'UPDATE', niosSupplyUpdate);
+    return res.status(200).json(updatedDriver);
+  }
+
   const createdNioSell = await pgQuery('nios_driver', 'INSERT', niosDriverSave);
   const updateNioSupply = await pgQuery('nios_supplies', 'UPDATE', niosSupplyUpdate);
   res.status(201).json(createdNioSell);
 }));
 app.post('/api/nios_defect', asyncHandler(async (req: any, res: any) => {
   const nios_defect: any = req.body;
+
+  // Idempotencia: un insumo no puede tener dos reportes de defecto activos
+  const existingDefects = await pgQuery('nios_defect', 'SELECT_BY_NIOS_SUPPLY', { id: nios_defect.nios_supplies_id });
+  const existingDefect = Array.isArray(existingDefects) ? existingDefects[0] : existingDefects;
+  if (existingDefect) {
+    return res.status(409).json({ message: 'Este insumo ya tiene un reporte de defecto' });
+  }
+
   const created = await pgQuery('nios_defect', 'INSERT', nios_defect);
   await syncDefectStock(created.id);
   let data={
