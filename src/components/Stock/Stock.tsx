@@ -2,10 +2,11 @@ import React, { useState, useEffect } from "react";
 import { apiClient } from "./../../api";
 import { useAuth } from "../Login/ProtectedRoute";
 import { Project, ProjectStock, StockConsumption } from "@/src/backend/types";
-import { Warehouse, History, MinusCircle } from "lucide-react";
+import { Warehouse, History, MinusCircle, FileDown } from "lucide-react";
 import Modal from "../Styles/Modal";
 
 const STOCK_EDIT_ROLES = [1, 2, 3];
+const PAGE_SIZE = 10;
 
 const formatQty = (value: any) => {
   const number = parseFloat(value);
@@ -26,6 +27,9 @@ export default function StockComponent() {
   const [search, setSearch] = useState<string>("");
   const [stocks, setStocks] = useState<ProjectStock[]>([]);
   const [loading, setLoading] = useState(false);
+  const [showConsumed, setShowConsumed] = useState(false);
+  const [currentPage, setCurrentPage] = useState(1);
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
 
   const [consumeItem, setConsumeItem] = useState<ProjectStock | null>(null);
   const [consumeQty, setConsumeQty] = useState<string>("");
@@ -113,9 +117,72 @@ export default function StockComponent() {
   };
 
   const term = search.trim().toLowerCase();
-  const visibleStocks = term
-    ? stocks.filter(s => `${s.code ?? ''} ${s.detail ?? ''}`.toLowerCase().includes(term))
-    : stocks;
+  const filteredStocks = stocks.filter(s =>
+    (showConsumed || s.quantity > 0) &&
+    (!term || `${s.code ?? ''} ${s.detail ?? ''}`.toLowerCase().includes(term))
+  );
+  const totalPages = Math.max(1, Math.ceil(filteredStocks.length / PAGE_SIZE));
+  const visibleStocks = filteredStocks.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
+
+  useEffect(() => {
+    if (currentPage > totalPages) setCurrentPage(totalPages);
+  }, [currentPage, totalPages]);
+
+  const handleDownloadPdf = async () => {
+    if (!selectedProjectId) {
+      alert("Seleccione una obra para descargar el informe");
+      return;
+    }
+    setDownloadingPdf(true);
+    try {
+      const [{ default: jsPDF }, autoTableModule] = await Promise.all([
+        import('jspdf'),
+        import('jspdf-autotable'),
+      ]);
+      const autoTable = (autoTableModule as any).default ?? (autoTableModule as any).autoTable;
+      const project = projects.find(p => p.id === parseInt(selectedProjectId, 10));
+      const doc = new jsPDF();
+
+      doc.setFontSize(16);
+      doc.text('Informe de stock por obra', 14, 18);
+      doc.setFontSize(11);
+      doc.setTextColor(30);
+      doc.text(`Obra: ${project?.name ?? selectedProjectId}`, 14, 27);
+      doc.setFontSize(9);
+      doc.setTextColor(100);
+      doc.text(`Generado: ${new Date().toLocaleString('es-AR')}`, 14, 33);
+      let startY = 40;
+      if (term) {
+        doc.text(`Filtro aplicado: "${search.trim()}"`, 14, 39);
+        startY = 45;
+      }
+      if (showConsumed) {
+        doc.text('Incluye materiales consumidos (sin stock)', 14, term ? 45 : 39);
+        startY += 6;
+      }
+
+      autoTable(doc, {
+        startY,
+        head: [['Código', 'Insumo', 'Cantidad', 'Unidad', 'Última actualización']],
+        body: filteredStocks.map(s => [
+          s.code ?? '—',
+          s.detail ?? '—',
+          formatQty(s.quantity),
+          s.unit,
+          formatDateTime(s.lastUpdated),
+        ]),
+        styles: { fontSize: 8 },
+        headStyles: { fillColor: [30, 41, 59] },
+      });
+
+      const safeName = (project?.name ?? 'obra').replace(/[^\w-]+/g, '_');
+      doc.save(`informe_stock_${safeName}.pdf`);
+    } catch (err: any) {
+      alert(err.message || 'Error al generar el informe');
+    } finally {
+      setDownloadingPdf(false);
+    }
+  };
 
   return (
     <div className="space-y-4">
@@ -129,18 +196,35 @@ export default function StockComponent() {
             placeholder="Buscar insumo..."
             className="text-xs p-2 rounded-lg border border-slate-200 bg-white focus:ring-1 focus:ring-blue-400 outline-none w-48"
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => { setSearch(e.target.value); setCurrentPage(1); }}
           />
+          <label className="flex items-center gap-1.5 text-xs text-slate-600 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={showConsumed}
+              onChange={(e) => { setShowConsumed(e.target.checked); setCurrentPage(1); }}
+              className="rounded border-slate-300 accent-blue-600"
+            />
+            Ver consumidos
+          </label>
           <select
             className="text-xs p-2 rounded-lg border border-slate-200 bg-white focus:ring-1 focus:ring-blue-400 outline-none"
             value={selectedProjectId}
-            onChange={(e) => setSelectedProjectId(e.target.value)}
+            onChange={(e) => { setSelectedProjectId(e.target.value); setCurrentPage(1); }}
           >
             <option value="">Todas las obras</option>
             {projects.map(p => (
               <option key={p.id} value={p.id}>{p.name}</option>
             ))}
           </select>
+          <button
+            onClick={handleDownloadPdf}
+            disabled={!selectedProjectId || downloadingPdf}
+            title={selectedProjectId ? 'Descargar informe PDF de la obra seleccionada' : 'Seleccione una obra para descargar el informe'}
+            className="flex items-center gap-1.5 text-xs px-3 py-2 rounded-lg bg-slate-900 text-white font-semibold hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed"
+          >
+            <FileDown className="h-3.5 w-3.5" /> {downloadingPdf ? 'Generando...' : 'Informe PDF'}
+          </button>
         </div>
       </div>
 
@@ -162,7 +246,9 @@ export default function StockComponent() {
                 <tr><td colSpan={6} className="p-8 text-center text-sm text-slate-500">Cargando...</td></tr>
               )}
               {!loading && visibleStocks.length === 0 && (
-                <tr><td colSpan={6} className="p-8 text-center text-sm text-slate-500">No hay stock registrado</td></tr>
+                <tr><td colSpan={6} className="p-8 text-center text-sm text-slate-500">
+                  {stocks.length === 0 ? 'No hay stock registrado' : 'Sin resultados para los filtros aplicados'}
+                </td></tr>
               )}
               {!loading && visibleStocks.map(item => (
                 <tr key={item.id} className="border-b border-slate-100 hover:bg-slate-50 text-xs">
@@ -197,6 +283,36 @@ export default function StockComponent() {
             </tbody>
           </table>
         </div>
+        {filteredStocks.length > PAGE_SIZE && (
+          <div className="flex items-center justify-between px-5 py-3 border-t border-slate-100 bg-slate-50">
+            <span className="text-xs text-slate-500">
+              Mostrando {(currentPage - 1) * PAGE_SIZE + 1}–{Math.min(currentPage * PAGE_SIZE, filteredStocks.length)} de {filteredStocks.length}
+            </span>
+            <div className="flex items-center gap-1">
+              <button
+                onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
+                disabled={currentPage === 1}
+                className="px-3 py-1 text-xs rounded-lg border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+              >← Anterior</button>
+              {Array.from({ length: totalPages }, (_, i) => i + 1).map(page => (
+                <button
+                  key={page}
+                  onClick={() => setCurrentPage(page)}
+                  className={`px-3 py-1 text-xs rounded-lg border transition-colors ${
+                    page === currentPage
+                      ? 'bg-blue-600 text-white border-blue-600'
+                      : 'bg-white border-slate-200 hover:bg-slate-100 text-slate-600'
+                  }`}
+                >{page}</button>
+              ))}
+              <button
+                onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
+                disabled={currentPage === totalPages}
+                className="px-3 py-1 text-xs rounded-lg border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+              >Siguiente →</button>
+            </div>
+          </div>
+        )}
       </div>
 
       <Modal isOpen={!!consumeItem} onClose={() => setConsumeItem(null)} title="Registrar consumo" zIndex={50}>

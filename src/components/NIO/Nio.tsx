@@ -1,11 +1,11 @@
-import React, {useState,useEffect,useRef} from "react";
+import React, {useState,useEffect,useRef,useMemo} from "react";
 
 import NioFormModal from "./NewNioFormModal";
 import NioDefectiveModal from "./DefecModal";
 
 import { Role, Project,User,CostAccount, Supply, NIOS, NIOSupplier,NIOStatus,Driver} from "@/src/backend/types";
 import { apiClient } from './../../api';
-import { Trash2,RefreshCw,Plus,Pencil, ClipboardList,X, Truck,Send,BrainCircuit, CheckCircle2, Clock,Construction,ArrowRight,ArrowLeft,Package,Calendar} from "lucide-react";
+import { Trash2,RefreshCw,Plus,Pencil, ClipboardList,X, Truck,Send,BrainCircuit, CheckCircle2, Clock,Construction,ArrowRight,ArrowLeft,Package,Calendar,Search} from "lucide-react";
 import { useAuth } from './../Login/ProtectedRoute';
 import ConfirmDeleteModal from "@/src/components/Styles/DeleteModal";
 import Modal from "../Styles/Modal";
@@ -22,6 +22,7 @@ export default function NioComponent() {
     const [niosSupplier,setNiosSupplier]= useState<NIOSupplier[]>([]);
     const [niosSupplySells,setNiosSupplySells]= useState<NIOSupplier[]>([]);
     const [niosDrivers,setNiosDrivers]= useState<NIOSupplier[]>([]);
+    const [boardFilter, setBoardFilter] = useState('');
 
     const [drivers, setDrivers] = useState<Driver[]>([]);
 
@@ -517,7 +518,30 @@ export default function NioComponent() {
     const addSupply=(supply)=>{
      setSupplies(prev => [...prev,supply])
     }
+    const supplyById = useMemo(() => new Map(supplies.map(s => [s.id, s])), [supplies]);
+    const searchByNioId = useMemo(() => {
+      const map = new Map<number, string>();
+      nios.forEach(n => { if (n.id != null) map.set(n.id, `nio-${n.id} ${n.id}`); });
+      niosSupplier.forEach(ns => {
+        const s = supplyById.get(ns.supplyId);
+        if (!s || ns.niosId == null) return;
+        map.set(ns.niosId, `${map.get(ns.niosId) ?? ''} ${s.detail ?? ''} ${s.code ?? ''}`.toLowerCase());
+      });
+      return map;
+    }, [nios, niosSupplier, supplyById]);
     const renderNIOBoard = () => {
+        const query = boardFilter.trim().toLowerCase();
+        const matchesBoardFilter = (nio: NIOS, colId: number) => {
+          if (colId === 5 || !query) return true;
+          return nio.id != null && (searchByNioId.get(nio.id)?.includes(query) ?? false);
+        };
+        const daysToNeed = (needDate?: string) => {
+          if (!needDate) return null;
+          const today = new Date();
+          today.setHours(0, 0, 0, 0);
+          const due = new Date(`${needDate.slice(0, 10)}T00:00:00`);
+          return Math.round((due.getTime() - today.getTime()) / 86400000);
+        };
         const columns = [
           { id: 1, label: 'OBRA (Solicitud)', icon: Construction, color: 'blue' },
           { id: 2, label: 'Compras', icon: ClipboardList, color: 'amber' },
@@ -530,17 +554,17 @@ export default function NioComponent() {
           <div className="h-[calc(94vh-12rem)] md:h-[calc(100vh-12rem)] overflow-hidden flex flex-col gap-6">
             <div className="flex-1 flex gap-4 overflow-x-auto pb-4 custom-scrollbar">
               {columns.map(col => (
-                <div key={col.id} className="min-w-[320px] bg-slate-100 rounded-2xl flex flex-col border border-slate-200">
+                <div key={col.id} className="min-w-[320px] flex-1 bg-slate-100 rounded-2xl flex flex-col border border-slate-200">
                   <div className={`p-4 border-b flex items-center gap-2 bg-white rounded-t-2xl border-${col.color}-500 border-t-4`}>
                     <col.icon className={`h-5 w-5 text-${col.color}-600`} />
                     <span className="font-bold text-slate-800 uppercase tracking-tight text-sm">{col.label}</span>
                     <span className="ml-auto bg-slate-200 px-2 py-0.5 rounded-full text-xs font-bold text-slate-600">
-                      {
-                         col.id==2?
-                         nios?.filter(n => (n.status === col.id || n.status === 8) && n.projectId===selectedProject?.id).length
-                        :col.id==1?nios?.filter(n =>  (n.status === col.id || n.status === 9) && n.projectId===selectedProject?.id).length
-                        :nios?.filter(n => n.status === col.id && n.projectId===selectedProject?.id).length
-                        }
+                      {nios?.filter(n => {
+                        const matchesStatus = col.id === 2 ? (n.status === 2 || n.status === 8)
+                          : col.id === 1 ? (n.status === 1 || n.status === 9)
+                          : n.status === col.id;
+                        return matchesStatus && n.projectId === selectedProject?.id && matchesBoardFilter(n, col.id);
+                      }).length}
                     </span>
                   </div>
                   <div className="flex-1 overflow-y-auto p-3 space-y-3">
@@ -552,11 +576,25 @@ export default function NioComponent() {
                           : n.status === col.id;
 
                       // Retornamos la combinación de ambas condiciones
-                      return matchesStatus && n.projectId === selectedProject?.id;
+                      return matchesStatus && n.projectId === selectedProject?.id && matchesBoardFilter(n, col.id);
                   }).map(nio => {
                       const project = projects.find(p => p.id === nio.projectId);
  
                       const supplys = niosSupplier.filter(el=>el.niosId===nio.id&&el.status==nio.status)
+                      const dueDays = daysToNeed(nio.needDate);
+                      const needState = nio.status === 5 || dueDays == null ? 'normal'
+                        : dueDays < 0 ? 'overdue'
+                        : dueDays <= 1 ? 'warning' : 'normal';
+                      const needStyle = {
+                        normal: ['bg-slate-50 text-slate-500', 'text-slate-400'],
+                        warning: ['bg-amber-50 text-amber-700 border border-amber-200', 'text-amber-600'],
+                        overdue: ['bg-red-50 text-red-700 border border-red-200', 'text-red-600'],
+                      }[needState];
+                      const needLabel = nio.status === 5 || dueDays == null ? null
+                        : dueDays < 0 ? `Vencida hace ${-dueDays} día${dueDays === -1 ? '' : 's'}`
+                        : dueDays === 0 ? 'Vence hoy'
+                        : dueDays === 1 ? 'Falta 1 día'
+                        : `Faltan ${dueDays} días`;
 
                       return (
                         <div 
@@ -569,8 +607,11 @@ export default function NioComponent() {
                             <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">{"PARCIAL NIO-"+ nio.id} {project?.name}</span>
                             :<span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">{"COMPLETA NIO-"+ nio.id} {project?.name}</span>
                             }
-                            <div className="flex items-center gap-1 text-[10px] font-medium text-slate-500">
-                              <Clock className="h-3 w-3" /> {nio.needDate.slice(0, 10)}
+                            <div className="flex flex-col items-end gap-0.5 shrink-0">
+                              <div className={`flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-medium ${needStyle[0]}`}>
+                                <Clock className="h-3 w-3" /> {nio.needDate.slice(0, 10)}
+                              </div>
+                              {needLabel && <span className={`text-[9px] font-bold ${needStyle[1]}`}>{needLabel}</span>}
                             </div>
                           </div>
                           {nio.status==1 && (user.role_id==1||user.role_id==2||user.role_id==3)?
@@ -610,7 +651,7 @@ export default function NioComponent() {
                             </div>:null
                             }
                           {supplys.length>0?supplys?.map(sup=>{
-                              const det=supplies?.filter(el=>(el.id===sup.supplyId))[0]                          
+                              const det=supplyById.get(sup.supplyId)                          
                             return(
                             <div key={sup.id}>
                                 <p className="text-sm text-slate-600 font-medium mb-1">{det?.detail}</p>
@@ -1846,9 +1887,30 @@ export default function NioComponent() {
                         </button>
                       </div>
 
-                      {/* Contenedor de Acciones: Selector + Botones */}
-                      <div className="flex flex-col sm:flex-row flex-1 gap-3 items-stretch sm:items-center w-full sm:max-w-2xl">
-                        
+                      {/* Contenedor de Acciones: Búsqueda + Selector + Botones */}
+                      <div className="flex flex-col sm:flex-row flex-1 gap-3 items-stretch sm:items-center w-full sm:max-w-4xl">
+
+                        {/* Búsqueda por NIO o material (no aplica a completadas) */}
+                        <div className="relative flex-1">
+                          <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+                          <input
+                            type="text"
+                            value={boardFilter}
+                            onChange={(e) => setBoardFilter(e.target.value)}
+                            placeholder="Buscar Nº NIO o material..."
+                            className="w-full pl-9 pr-8 py-2.5 text-sm font-semibold rounded-xl border-2 border-slate-200 bg-white outline-none transition-all hover:border-blue-300 focus:ring-2 focus:ring-blue-200"
+                          />
+                          {boardFilter && (
+                            <button
+                              onClick={() => setBoardFilter('')}
+                              className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-600"
+                              title="Limpiar búsqueda"
+                            >
+                              <X className="h-4 w-4" />
+                            </button>
+                          )}
+                        </div>
+
                         {/* Selector Centralizado */}
                         <div className="relative flex-1">
                           <select 
@@ -1910,7 +1972,7 @@ export default function NioComponent() {
                     </div>
                       {
                         !loading?
-                       <div className="mx-auto max-w-7xl">
+                       <div className="w-full">
                         {renderNIOBoard()}
                       </div>:<p>Cargando...</p>
                       }

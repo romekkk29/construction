@@ -158,8 +158,8 @@ export default function App() {
           <aside className="hidden md:flex w-72 shrink-0 flex-col border-r bg-white p-4 gap-2 overflow-y-auto">
           {isCliente ? (
             <>
-{/*               <SidebarItem icon={Wallet} label="Pagos Clientes" active={activeView === 'clientePagos'} onClick={() => setActiveView('clientePagos')} />
- */}              <SidebarItem icon={Building2} label="Reportes de Obra" active={activeView === 'clienteAvances'} onClick={() => setActiveView('clienteAvances')} />
+              <SidebarItem icon={Wallet} label="Pagos Clientes" active={activeView === 'clientePagos'} onClick={() => setActiveView('clientePagos')} />
+              <SidebarItem icon={Building2} label="Reportes de Obra" active={activeView === 'clienteAvances'} onClick={() => setActiveView('clienteAvances')} />
               <SidebarItem icon={Receipt} label="Documentos" active={activeView === 'clienteFacturas'} onClick={() => setActiveView('clienteFacturas')} />
               <SidebarItem icon={PieChart} label="Avance del Presupuesto" active={activeView === 'clientePresupuesto'} onClick={() => setActiveView('clientePresupuesto')} />
               <SidebarItem icon={BarChart2} label="Avance Certificado" active={activeView === 'avanceCertificado'} onClick={() => setActiveView('avanceCertificado')} />
@@ -187,8 +187,8 @@ export default function App() {
                 <>
                   <div className="mt-2 pt-2 border-t border-slate-100" />
                   <span className="px-3 text-[10px] font-bold text-slate-400 uppercase tracking-wider">Portal Cliente</span>
-{/*                   <SidebarItem icon={Wallet} label="Pagos Clientes" active={activeView === 'clientePagos'} onClick={() => setActiveView('clientePagos')} />
- */}                  <SidebarItem icon={Building2} label="Reportes de Obra" active={activeView === 'clienteAvances'} onClick={() => setActiveView('clienteAvances')} />
+                  <SidebarItem icon={Wallet} label="Pagos Clientes" active={activeView === 'clientePagos'} onClick={() => setActiveView('clientePagos')} />
+                  <SidebarItem icon={Building2} label="Reportes de Obra" active={activeView === 'clienteAvances'} onClick={() => setActiveView('clienteAvances')} />
                   <SidebarItem icon={Receipt} label="Documentos" active={activeView === 'clienteFacturas'} onClick={() => setActiveView('clienteFacturas')} />
                   <SidebarItem icon={PieChart} label="Avance del Presupuesto" active={activeView === 'clientePresupuesto'} onClick={() => setActiveView('clientePresupuesto')} />
                   <SidebarItem icon={BarChart2} label="Avance Certificado" active={activeView === 'avanceCertificado'} onClick={() => setActiveView('avanceCertificado')} />
@@ -208,8 +208,8 @@ export default function App() {
               </div>
               {isCliente ? (
                 <>
-{/*                   <SidebarItem icon={Wallet} label="Pagos Clientes" active={activeView === 'clientePagos'} onClick={() => { setActiveView('clientePagos'); setSidebarOpen(false); }} />
- */}                  <SidebarItem icon={Building2} label="Reportes de Obra" active={activeView === 'clienteAvances'} onClick={() => { setActiveView('clienteAvances'); setSidebarOpen(false); }} />
+                  <SidebarItem icon={Wallet} label="Pagos Clientes" active={activeView === 'clientePagos'} onClick={() => { setActiveView('clientePagos'); setSidebarOpen(false); }} />
+                  <SidebarItem icon={Building2} label="Reportes de Obra" active={activeView === 'clienteAvances'} onClick={() => { setActiveView('clienteAvances'); setSidebarOpen(false); }} />
                   <SidebarItem icon={Receipt} label="Documentos" active={activeView === 'clienteFacturas'} onClick={() => { setActiveView('clienteFacturas'); setSidebarOpen(false); }} />
                   <SidebarItem icon={PieChart} label="Avance del Presupuesto" active={activeView === 'clientePresupuesto'} onClick={() => { setActiveView('clientePresupuesto'); setSidebarOpen(false); }} />
                   <SidebarItem icon={BarChart2} label="Avance Certificado" active={activeView === 'avanceCertificado'} onClick={() => { setActiveView('avanceCertificado'); setSidebarOpen(false); }} />
@@ -237,8 +237,8 @@ export default function App() {
                     <>
                       <div className="mt-2 pt-2 border-t border-slate-100" />
                       <span className="px-3 text-[10px] font-bold text-slate-400 uppercase tracking-wider">Portal Cliente</span>
-{/*                       <SidebarItem icon={Wallet} label="Pagos Clientes" active={activeView === 'clientePagos'} onClick={() => { setActiveView('clientePagos'); setSidebarOpen(false); }} />
- */}                      <SidebarItem icon={Building2} label="Reportes de Obra" active={activeView === 'clienteAvances'} onClick={() => { setActiveView('clienteAvances'); setSidebarOpen(false); }} />
+                      <SidebarItem icon={Wallet} label="Pagos Clientes" active={activeView === 'clientePagos'} onClick={() => { setActiveView('clientePagos'); setSidebarOpen(false); }} />
+                      <SidebarItem icon={Building2} label="Reportes de Obra" active={activeView === 'clienteAvances'} onClick={() => { setActiveView('clienteAvances'); setSidebarOpen(false); }} />
                       <SidebarItem icon={Receipt} label="Documentos" active={activeView === 'clienteFacturas'} onClick={() => { setActiveView('clienteFacturas'); setSidebarOpen(false); }} />
                       <SidebarItem icon={PieChart} label="Avance del Presupuesto" active={activeView === 'clientePresupuesto'} onClick={() => { setActiveView('clientePresupuesto'); setSidebarOpen(false); }} />
                       <SidebarItem icon={BarChart2} label="Avance Certificado" active={activeView === 'avanceCertificado'} onClick={() => { setActiveView('avanceCertificado'); setSidebarOpen(false); }} />
